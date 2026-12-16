@@ -3,7 +3,10 @@
 use anyhow::{Context, Result, ensure};
 
 pub const HEADERS: usize = 54;
-pub const PAIRS: usize = 44;
+// Ordinary fighter banks use indices 0..43. Twenty motions from
+// the shared bank also read pairs 44 and 45.
+pub const PAIRS: usize = 46;
+const LEGACY_SIZE: usize = HEADERS * 8 + 44 * 2;
 pub const TABLE_SIZE: usize = HEADERS * 8 + PAIRS * 2;
 
 /// A local disc export of the shared action records. Skip the entry at
@@ -11,7 +14,10 @@ pub const TABLE_SIZE: usize = HEADERS * 8 + PAIRS * 2;
 pub struct Tables<'a>(&'a [u8]);
 impl<'a> Tables<'a> {
     pub fn read(data: &'a [u8]) -> Result<Self> {
-        ensure!(data.len() == TABLE_SIZE, "wrong action table size");
+        ensure!(
+            matches!(data.len(), LEGACY_SIZE | TABLE_SIZE),
+            "wrong action table size"
+        );
         Ok(Self(data))
     }
     fn header(&self, index: u8) -> Result<&'a [u8]> {
@@ -111,6 +117,18 @@ impl<'a> Directory<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_legacy_table_can_only_read_its_own_pairs() -> Result<()> {
+        let data = [0; TABLE_SIZE];
+        let legacy = Tables::read(&data[..LEGACY_SIZE])?;
+        assert!(legacy.pair(43).is_ok());
+        assert!(legacy.pair(44).is_err());
+        assert!(Tables::read(&data[..TABLE_SIZE - 1]).is_err());
+        let full = Tables::read(&data)?;
+        assert!(full.pair(45).is_ok());
+        assert!(full.pair(46).is_err());
+        Ok(())
+    }
     #[test]
     fn inline_and_shared_actions_use_different_marker_sources() -> Result<()> {
         let mut bytes = vec![0, 4, 3, 4, 16, 0, 0, 44, 28, 0, 1, 19, 28, 0, 0, 0];
