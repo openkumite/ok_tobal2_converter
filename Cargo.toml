@@ -2,6 +2,7 @@
 name = "ok_tobal2_converter"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 description = "Offline Tobal 2 disc extractor and HTML5 resource browser for OpenKumite"
 

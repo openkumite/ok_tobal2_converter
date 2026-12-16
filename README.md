@@ -80,3 +80,7 @@ node --check gallery/gallery.js
 ```
 
 The tests use synthetic data. Disc access and decoding use the pinned [OpenKumite converter common library](https://github.com/openkumite/ok_converter_common).
+
+## License
+
+The [MIT license](LICENSE) covers the converter code. It grants no rights to the game, its disc contents or extracted resources.
