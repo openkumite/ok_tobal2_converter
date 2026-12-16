@@ -69,7 +69,7 @@ fn convert(input: &Path, root: &Path, video: bool, only_archive: bool) -> Result
         fs::create_dir_all(root.join(dir))?
     }
     let mut items = vec![];
-    export::resources(root, &archive, &index, &mut items)?;
+    export::resources(root, &archive, &exe, &index, &mut items)?;
     if !only_archive {
         streams::extract(&mut iso, root, video, &mut items)?;
     }
