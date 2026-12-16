@@ -91,6 +91,10 @@ pub fn resources(
     index: &pack::Index,
     items: &mut Vec<Value>,
 ) -> Result<()> {
+    fs::write(
+        out.join(ok_tobal2_converter::reaction::FILE),
+        ok_tobal2_converter::reaction::extract(exe)?,
+    )?;
     let packed = ok_tobal2_converter::play::action_tables(exe)?;
     let tables = ok_tobal2_converter::action::Tables::read(&packed)?;
     fs::write(out.join("parts/actions.bin"), &packed)?;

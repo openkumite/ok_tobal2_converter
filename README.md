@@ -5,10 +5,11 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 ## OpenKumite match pack
 
 The portable Rust API `play::extract` reads 437 records from your local
-SLPM-86033 disc and writes 1,057 files. The catalog in `parts/roster.bin`
+SLPM-86033 disc and writes 1,058 files. The catalog in `parts/roster.bin`
 maps the roster to the disc's names, 215 battle meshes and 200 move banks.
 The pack also includes the common and Quest action banks, the HUD, title and
 portrait atlases, the 15 battle environments and the original demo inputs.
+The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 The full gallery keeps the other environments, including the texture-only background at 638.
 The game's stage number 8 refers to archive entry 653.
 
