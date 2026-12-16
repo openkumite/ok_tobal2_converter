@@ -39,6 +39,27 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 
 **Preview limits.** Meshes use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Textures are shown separately, and palette pairing for separate uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
 
+## Native geometry reader
+
+The portable Rust library and gallery use the same draw lists. Use
+`geometry::Geometry::fighter` on the unpacked first model block. It returns
+the limb dimensions and the local vertices, with the matrix selector for
+each vertex. An animation system supplies the actual transforms. No estimated
+stance or preview axis conversion is applied by this reader.
+
+Use `geometry::Geometry::arena` on the blocks returned by `blocks::parts`
+for an arena record. It reads the supported layers of the main stage and
+the separate scenery directory. Unsupported layers and malformed objects
+are skipped. The first scenery offset is also the size of that directory.
+Including its entry restores the missing perimeter object in 12 previews
+on the tested disc.
+
+Each face preserves draw order, repeated corners, opcode and original packet
+bytes. The caller can associate UVs and colors with their original corners.
+The gallery removes repeated corners only for the untextured preview. Existing
+exports already contain the source blocks. Regenerate the gallery from the
+disc to update previously exported OBJ and JavaScript models.
+
 ## Native motion reader
 
 The Rust library can read the motion data in existing exports. With default features disabled the reader builds for desktop, browser WebAssembly and Android without the disc reader, media tools or gallery. The CLI validates every clip during conversion and adds `motion.bank` and `motion.end_ticks` to the corresponding manifest items. End ticks are inclusive and start at zero. A header with a frame count of 62 ends at tick 61. Three entries on the tested disc (704–706) are empty banks.
