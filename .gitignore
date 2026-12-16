@@ -1,0 +1,7 @@
+/target/
+/out/
+*.bin
+*.cue
+*.iso
+*.chd
+.DS_Store
