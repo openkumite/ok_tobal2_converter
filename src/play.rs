@@ -38,8 +38,8 @@ pub fn extract(
     write("parts/actions.bin", &action_tables(exe)?)?;
     for (id, kind) in [
         (4usize, 0),
-        (14, 1),
-        (20, 1),
+        (13, 1),
+        (19, 1),
         (616, 2),
         (618, 2),
         (632, 3),

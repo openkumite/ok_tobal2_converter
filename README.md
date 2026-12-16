@@ -14,7 +14,10 @@ The mesh reader exposes RGB values on smooth vertices and flat faces.
 Flat packets select a color from a shared group until the draw list advances
 the palette offset. Texture mapping is independent of these colors. The native match also uses
 actor normals, stage corner colors and the original texture page and palette
-coordinates. Reconvert an older compact pack to include the interface graphics.
+coordinates. Arena 632 uses the battle models in records 13 and 19
+for the first costumes. The higher-detail variants in 14 and 20 remain
+available in the gallery. Reconvert an older compact pack to include
+the match models and interface graphics.
 
 To check the pack against your own export, set `OK_TOBAL2_CUE` to the CUE
 path and `OK_TOBAL2_EXPORT` to the export directory, then run
