@@ -7,6 +7,29 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 pub const COUNT: usize = 51;
+pub const INTRO: &str = "parts/prologue.txt";
+
+/// SLPM-86033 with the English patch keeps the opening speech separate
+/// from the NPC banks. Export only printable text, never an executable
+/// block. Leave the file absent for other revisions.
+pub fn prologue(exe: &[u8]) -> Option<&str> {
+    if !exe.starts_with(b"PS-X EXE") {
+        return None;
+    }
+    let start = 0x800d7d28usize.checked_sub(dword(exe, 0x18)?.checked_sub(2048)?)?;
+    let window = exe.get(start..start.checked_add(352)?)?;
+    let text = &window[..window.iter().position(|&n| n == 0)?];
+    if text.len() < 32
+        || !text.contains(&b'\n')
+        || !text
+            .iter()
+            .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\n'))
+    {
+        return None;
+    }
+    std::str::from_utf8(text).ok()
+}
+
 pub const DIALOGUE: usize = 1095;
 pub const RECORDS: std::ops::Range<usize> = 934..1087;
 pub const TILE: i32 = 4096;
@@ -199,6 +222,7 @@ mod tests {
     }
     #[test]
     fn invalid() {
+        assert!(prologue(b"PS-X EXE").is_none());
         for n in [0, 3, 127, 512] {
             let data = vec![0; n];
             assert!(Scene::read(&data).is_err());

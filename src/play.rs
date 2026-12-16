@@ -35,6 +35,9 @@ pub fn extract(
     mut write: impl FnMut(&str, &[u8]) -> Result<()>,
 ) -> Result<()> {
     let rows = directory(exe)?;
+    if let Some(text) = crate::quest::prologue(exe) {
+        write(crate::quest::INTRO, text.as_bytes())?;
+    }
     write("parts/actions.bin", &action_tables(exe)?)?;
     write(crate::reaction::FILE, &crate::reaction::extract(exe)?)?;
     let catalog = crate::roster::catalog(exe)?;
@@ -182,6 +185,8 @@ mod tests {
                             .len(),
                         215
                     );
+                } else if key == crate::quest::INTRO {
+                    assert_eq!(std::str::from_utf8(data)?.lines().count(), 23);
                 } else if key != "manifest.json" {
                     assert_eq!(std::fs::read(root.join(key))?.as_slice(), data, "{key}");
                 }
@@ -221,7 +226,10 @@ mod tests {
             },
         )?;
         assert_eq!(reads, 591);
-        assert_eq!(files.len(), 1212);
+        assert_eq!(
+            files.len(),
+            1212 + usize::from(crate::quest::prologue(&exe).is_some())
+        );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
             assert_eq!(
