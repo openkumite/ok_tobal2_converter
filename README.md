@@ -2,6 +2,23 @@
 
 Extract resources from your own PlayStation Tobal 2 disc and inspect them in an offline HTML5 gallery. The gallery runs directly from the export directory. This repository contains the converter and viewer only. It includes no disc content or playable game.
 
+## OpenKumite match pack
+
+The portable Rust API `play::extract` reads the executable tables and six
+ALLBIN records from a local SLPM-86033 disc. It writes Chuji, Epon, their
+move banks, shared motions and arena 632. The engine reads the same paths
+from a full gallery export. The compact pack omits the gallery, unrelated
+assets and executable code. No FFmpeg or desktop filesystem is required.
+
+The mesh reader exposes RGB values on smooth vertices and flat faces.
+Flat packets select a color from a shared group until the draw list advances
+the palette offset. Texture mapping is independent of these colors.
+
+To check the pack against your own export, set `OK_TOBAL2_CUE` to the CUE
+path and `OK_TOBAL2_EXPORT` to the export directory, then run
+`cargo test --locked -- --include-ignored`. This checks the match assets
+byte for byte, including color coverage for both fighter meshes.
+
 ## Quick start
 
 Install stable Rust and FFmpeg with the PSX STR demuxer, H.264 (libx264) and AAC encoders. Keep the CUE and its BIN tracks together. Choose a new or empty output directory.

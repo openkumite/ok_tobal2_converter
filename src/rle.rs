@@ -1,6 +1,6 @@
 //! Tobal 2 character blocks (0x0b). Each 256 output bytes start a new
 //! four-bit mode. Codewords can straddle bytes and block boundaries.
-use crate::pack::dword;
+use crate::blocks::dword;
 use anyhow::{Context, Result, ensure};
 struct Bits<'a> {
     data: &'a [u8],
