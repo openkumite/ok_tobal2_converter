@@ -41,7 +41,7 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 
 ## Native motion reader
 
-The Rust library can read the motion data in existing exports. With default features disabled the reader builds for desktop, browser WebAssembly and Android without the disc reader, media tools or gallery. The CLI validates every clip during conversion and adds `motion.bank` and `motion.end_ticks` to the corresponding manifest items. Three entries on the tested disc (704–706) are empty banks.
+The Rust library can read the motion data in existing exports. With default features disabled the reader builds for desktop, browser WebAssembly and Android without the disc reader, media tools or gallery. The CLI validates every clip during conversion and adds `motion.bank` and `motion.end_ticks` to the corresponding manifest items. End ticks are inclusive and start at zero. A header with a frame count of 62 ends at tick 61. Three entries on the tested disc (704–706) are empty banks.
 
 ```rust
 use ok_tobal2_converter::motion::Bank;

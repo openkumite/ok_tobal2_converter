@@ -105,6 +105,7 @@ impl Track<'_> {
 
 #[derive(Debug)]
 pub struct Clip<'a> {
+    /// Inclusive, zero-based final tick. The header stores the number of frames.
     pub end_tick: u8,
     pub flags: u8,
     pub tracks: Vec<Track<'a>>,
@@ -120,10 +121,10 @@ fn take<'a>(stream: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
 }
 impl<'a> Clip<'a> {
     fn read(bytes: &'a [u8], last: bool) -> Result<Self> {
-        let &[end_tick, counts_end, lo, hi, flags, ..] = bytes else {
+        let &[frame_count, counts_end, lo, hi, flags, ..] = bytes else {
             anyhow::bail!("short clip header")
         };
-        ensure!(end_tick > 0, "zero length motion");
+        let end_tick = frame_count.checked_sub(1).context("zero length motion")?;
         let values_start = u16::from_le_bytes([lo, hi]) as usize;
         let counts_end = counts_end as usize;
         // SLPM-86033 reads 63 base components, optional triplets and
@@ -216,7 +217,7 @@ mod tests {
         assert_eq!(group.count(), 1);
         assert!(group.clip(1).is_err());
         let clip = group.clip(0)?;
-        assert_eq!(clip.end_tick, 10);
+        assert_eq!(clip.end_tick, 9);
         assert_eq!(clip.tracks.len(), 63);
         assert_eq!(clip.tracks[0].key_count(), 1);
         assert_eq!(
@@ -247,7 +248,7 @@ mod tests {
         assert_eq!(
             track.key(2),
             Some(Key {
-                tick: 10,
+                tick: 9,
                 value: 109,
                 coefficient: Some(-1)
             })
@@ -270,6 +271,7 @@ mod tests {
             (9, 28),
             (10, 31),
             (8 + 30, 0),
+            (8 + 30, 9),
             (8 + 30, 10),
             (8 + 29, 200),
         ] {
