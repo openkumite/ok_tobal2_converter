@@ -9,6 +9,18 @@ pub const ARENAS: [usize; 22] = [
     632, 633, 634, 635, 636, 637, 638, 639, 653, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649,
     650, 651, 652,
 ];
+/// SLPM-86033 stage table in selection order. Tournament uses the
+/// first thirteen. VS and the 106 recorded fights use all fifteen.
+pub const BATTLE_ARENAS: [usize; 15] = {
+    let stages = [1, 4, 18, 5, 14, 10, 8, 11, 0, 3, 17, 15, 7, 16, 20];
+    let mut ids = [0; 15];
+    let mut i = 0;
+    while i < ids.len() {
+        ids[i] = ARENAS[stages[i]];
+        i += 1;
+    }
+    ids
+};
 const MASKS: [u16; 9] = [0x10, 0x80, 0x40, 8, 4, 0x1000, 0x4000, 0x8000, 0x2000];
 pub const GROUPS: usize = 14;
 #[derive(Clone, Copy)]
