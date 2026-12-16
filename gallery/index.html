@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Tobal 2 · Resource archive</title>
+<link rel="stylesheet" href="gallery.css">
+<script src="catalog.js" defer></script>
+<script src="gallery.js" defer></script>
+</head>
+<body>
+<header><b><i></i> OPENKUMITE</b><span>DISC ARCHIVE &nbsp; / &nbsp; <strong id="disc"></strong></span></header>
+<div id="layout">
+<aside><h1>TOBAL <em>2</em></h1><small>PLAYSTATION &nbsp; · &nbsp; 1997</small><nav aria-label="Resource type"></nav></aside>
+<main>
+<div class="toolbar"><h2 id="title"></h2><input type="search" id="search" placeholder="Find a name or record number" aria-label="Find a name or record number"></div>
+<div class="line"><span id="info" aria-live="polite"></span><label><input type="checkbox" id="viewable"> Previews only</label></div>
+<p id="note"></p><div id="grid"></div>
+<div class="pager"><button id="prev">← Previous</button><span id="page"></span><button id="next">Next →</button></div>
+</main>
+</div>
+<dialog aria-labelledby="name">
+<div class="top"><strong id="kind"></strong><div><button id="back" aria-label="Previous entry">←</button><button id="ahead" aria-label="Next entry">→</button><button id="close" aria-label="Close">✕</button></div></div>
+<div id="sheet"><section id="display"></section><section id="details"><h2 id="name"></h2><p id="meta"></p><div id="variants"></div><div id="thumbs"></div><div id="links"></div></section></div>
+</dialog>
+<noscript>Enable JavaScript to browse the local archive.</noscript>
+</body>
+</html>

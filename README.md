@@ -1,3 +1,57 @@
 # OpenKumite Tobal 2 converter
 
-A standalone resource extractor and local HTML5 gallery for a user-supplied PlayStation Tobal 2 disc. This project is for asset inspection. It does not include game data or a playable game.
+Extract resources from your own PlayStation Tobal 2 disc and inspect them in an offline HTML5 gallery. The gallery runs directly from the export directory. This repository contains the converter and viewer only. It includes no disc content or playable game.
+
+## Quick start
+
+Install stable Rust and FFmpeg with the PSX STR demuxer, H.264 (libx264) and AAC encoders. Keep the CUE and its BIN tracks together. Choose a new or empty output directory.
+
+```sh
+cargo run --locked --release -- "/path/to/Tobal 2.cue" out
+```
+
+Open **out/index.html** in a modern browser. No server or internet connection is needed to browse. A raw BIN or a folder containing one CUE also works. Use a full Mode 2 image with audio sectors for music and movies. The tested edition is the English v1.01b patch of SLPM-86033. Other revisions are unverified.
+
+| Option | What it does |
+| --- | --- |
+| `--archive-only` | Extract ALLBIN resources and skip XA and STR streams. No FFmpeg required. |
+| `--raw-movies` | Export the original STR sectors in place of MP4 previews. No FFmpeg required. |
+| `--refresh-gallery out` | Refresh the HTML, CSS and JavaScript from an existing manifest without rereading the disc. |
+
+For example, after changing the gallery source, run `cargo run --locked --release -- --refresh-gallery out`. A failed conversion may leave partial results. Choose a fresh output directory when retrying.
+
+## Browse the archive
+
+Search by name or record number and switch on **Previews only** to hide binary-only entries. Select a fighter or arena to inspect a mesh, change variants, view textures and save OBJ or original resources. Drag to rotate, scroll to zoom and double-click to reset. Focus the canvas for arrow-key rotation and plus/minus zoom. Escape closes the detail view.
+
+The following counts come from the tested disc. Slots, bundles and distinct fighters are different counts.
+
+| Resource | Coverage |
+| --- | --- |
+| Archive | 1,362 indexed records, unindexed sector ranges and nested blocks. The first four model blocks are decompressed when present. |
+| Characters | 201 named slots. 200 link to geometry. The DMX entry references a placeholder. The first 15 slots have two outfit sets. |
+| Models | 500 bundles, including variants and empty detail levels. 309 have a mesh preview. |
+| Arenas | 28 bundles with texture sheets. 21 also have a geometry preview. |
+| Images | 2,937 PNG files from TIMs and VRAM uploads, including palette variants. |
+| Music and sound | 24 XA streams as FLAC and 932 VAG or VAB samples as WAV. VAG uses the header rate. VAB previews use 22,050 Hz without instrument pitch or envelopes. |
+| Movies | 18 STR clips converted to MP4 at 15 or 30 fps with audio. |
+| Motion, effects and sequences | The gallery exposes raw blocks, group 4 texture previews and sequence files. Group 4 contains mixed resources. Their exact purpose is still being identified. |
+
+**Preview limits.** Meshes use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Textures are shown separately, and palette pairing for separate uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
+
+## Export layout
+
+`manifest.json` contains the catalog, counts and relative paths. `catalog.js` carries the same data for browsers opening local files. Archive entries include an ID, group, byte offset in ALLBIN, byte length and links to subresources. A character's `models` list retains repeated slots so consumers can distinguish shared references. The original binary stays in `raw/` even when a preview is available. Derived files go to `parts/`, `models/`, `images/`, `music/`, `movies/` and `sfx/`.
+
+Keep your disc and exports local. The default `out/` and Cargo's `target/` are ignored by Git.
+
+## Development
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+node --check gallery/gallery.js
+```
+
+The tests use synthetic data. Disc access and decoding use the pinned [OpenKumite converter common library](https://github.com/openkumite/ok_converter_common).
