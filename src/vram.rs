@@ -50,7 +50,7 @@ impl Vram {
                 .and_then(|n| n.checked_mul(8))
                 .and_then(|n| n.checked_add(4))
                 .and_then(|i| b.get(i..)),
-            1093 => parts(b).get(1).copied(),
+            1093 | 1100 => parts(b).get(1).copied(),
             _ => None,
         };
         self.upload(images.context("missing HUD transfers")?)

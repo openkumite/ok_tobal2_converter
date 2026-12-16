@@ -7,6 +7,7 @@ pub mod geometry;
 pub mod motion;
 pub mod play;
 pub mod rle;
+pub mod roster;
 pub mod texture;
 
 pub mod vram;

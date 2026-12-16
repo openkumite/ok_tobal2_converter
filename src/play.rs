@@ -1,4 +1,4 @@
-//! Small two-fighter pack for OpenKumite. Read only the records the fight uses.
+//! Starting roster pack for OpenKumite. Read only the records the fight uses.
 use crate::blocks::{dword, parts};
 use anyhow::{Context, Result, ensure};
 pub fn directory(exe: &[u8]) -> Result<&[u8]> {
@@ -36,16 +36,15 @@ pub fn extract(
 ) -> Result<()> {
     let rows = directory(exe)?;
     write("parts/actions.bin", &action_tables(exe)?)?;
-    for (id, kind) in [
-        (4usize, 0),
-        (13, 1),
-        (19, 1),
-        (616, 2),
-        (618, 2),
-        (632, 3),
-        (1089, 0),
-        (1093, 0),
-    ] {
+    let actors = crate::roster::STARTERS.into_iter().flat_map(|fighter| {
+        [
+            (fighter.models[0], 1),
+            (fighter.models[1], 1),
+            (usize::from(fighter.bank), 2),
+        ]
+    });
+    let common = [(4usize, 0), (632, 3), (1089, 0), (1093, 0), (1100, 0)];
+    for (id, kind) in common.into_iter().chain(actors) {
         let row = &rows[id * 8..][..8];
         let sector = dword(row, 0).unwrap() as u32;
         let size = (dword(row, 4).unwrap() >> 8) as u32;
@@ -55,7 +54,7 @@ pub fn extract(
         );
         let data = fetch(sector, size)?;
         ensure!(data.len() == size as usize, "truncated resource {id}");
-        if matches!(id, 1089 | 1093) {
+        if matches!(id, 1089 | 1093 | 1100) {
             crate::vram::Vram::default().hud(id, &data)?;
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if kind == 3 {
@@ -126,7 +125,11 @@ mod tests {
                 if key != "manifest.json" {
                     assert_eq!(std::fs::read(root.join(key))?.as_slice(), data, "{key}");
                 }
-                if matches!(key, "parts/0014_000.bin" | "parts/0020_000.bin") {
+                if crate::roster::STARTERS
+                    .iter()
+                    .flat_map(|s| s.models)
+                    .any(|m| key == format!("parts/{m:04}_000.bin"))
+                {
                     let (_, mesh) =
                         crate::geometry::Geometry::fighter(data).context("fighter mesh")?;
                     for f in &mesh.faces {
@@ -144,7 +147,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 18);
+        assert_eq!(files, 79);
         Ok(())
     }
 }
