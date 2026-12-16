@@ -4,17 +4,21 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 
 ## OpenKumite match pack
 
-The portable Rust API `play::extract` reads 38 records from a local
-SLPM-86033 disc plus the common action tables. Its 82 output files include
-all ten starting fighters in character select order, both battle costumes
-per fighter, the move banks, arena 632, the HUD, title and portrait atlases,
-and the two environments used by the menus.
-The Quest save slot does not add a starting fighter.
+The portable Rust API `play::extract` reads 424 records from your local
+SLPM-86033 disc and writes 1,046 files. The catalog in `parts/roster.bin`
+maps the roster to the disc's names, 215 battle meshes and 200 move banks.
+The pack also includes the common and Quest action banks, arena 632, the HUD, title and
+portrait atlases and the two menu environments.
 
-The engine reads the same paths from a full gallery export. Reconvert older
-compact packs to include the complete starting lineup. The compact pack
-omits the gallery, unrelated assets and executable code. No FFmpeg or desktop
-filesystem is required.
+The first ten entries follow character select order. The next five are
+bosses, followed by the 185 numbered Quest entries. The executable has
+201 named slots. DMX has an empty mesh and no playable slot. White Dog
+and Black Chocobo are separate entries. Progress belongs to the game
+save. Extracting a character never marks it unlocked.
+
+Reconvert earlier packs or full exports to include the catalog. The
+compact pack omits the gallery, unrelated assets and executable code.
+It needs no FFmpeg or desktop filesystem.
 
 The mesh reader exposes RGB values on smooth vertices and flat faces.
 Flat packets select a color from a shared group until the draw list advances

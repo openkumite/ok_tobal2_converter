@@ -1,4 +1,4 @@
-//! Starting roster pack for OpenKumite. Read only the records the fight uses.
+//! Battle and Quest roster pack for OpenKumite. Read only the records the fight uses.
 use crate::blocks::{dword, parts};
 use anyhow::{Context, Result, ensure};
 pub fn directory(exe: &[u8]) -> Result<&[u8]> {
@@ -36,15 +36,21 @@ pub fn extract(
 ) -> Result<()> {
     let rows = directory(exe)?;
     write("parts/actions.bin", &action_tables(exe)?)?;
-    let actors = crate::roster::STARTERS.into_iter().flat_map(|fighter| {
-        [
-            (fighter.models[0], 1),
-            (fighter.models[1], 1),
-            (usize::from(fighter.bank), 2),
-        ]
-    });
+    let catalog = crate::roster::catalog(exe)?;
+    write(crate::roster::CATALOG_FILE, &catalog)?;
+    let actors = crate::roster::parse(&catalog)?
+        .into_iter()
+        .flat_map(|fighter| {
+            [
+                (fighter.models[0], 1),
+                (fighter.models[1], 1),
+                (usize::from(fighter.bank), 2),
+            ]
+        })
+        .collect::<std::collections::BTreeSet<_>>();
     let common = [
         (4usize, 0),
+        (908, 2), // shared Quest actions in the 0x8e00 range
         (632, 3),
         (635, 3),
         (636, 3),
@@ -131,7 +137,20 @@ mod tests {
             &exe,
             |sector, size| iso.read_file(l + sector, size),
             |key, data| {
-                if key != "manifest.json" {
+                if key == crate::roster::CATALOG_FILE {
+                    let actors = crate::roster::parse(data)?;
+                    assert_eq!(actors.len(), 200);
+                    assert_eq!(actors[15].name, "DOG");
+                    assert_eq!(actors[199].name, "BERSERKER");
+                    assert_eq!(
+                        actors
+                            .iter()
+                            .flat_map(|a| a.models)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len(),
+                        215
+                    );
+                } else if key != "manifest.json" {
                     assert_eq!(std::fs::read(root.join(key))?.as_slice(), data, "{key}");
                 }
                 if crate::roster::STARTERS
@@ -156,7 +175,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 82);
+        assert_eq!(files, 1046);
         Ok(())
     }
 }
