@@ -36,6 +36,7 @@ pub fn extract(
 ) -> Result<()> {
     let rows = directory(exe)?;
     write("parts/actions.bin", &action_tables(exe)?)?;
+    write(crate::reaction::FILE, &crate::reaction::extract(exe)?)?;
     let catalog = crate::roster::catalog(exe)?;
     write(crate::roster::CATALOG_FILE, &catalog)?;
     let actors = crate::roster::parse(&catalog)?
@@ -190,6 +191,16 @@ mod tests {
                         );
                     }
                 }
+                if key == crate::reaction::FILE {
+                    use sha2::{Digest, Sha256};
+                    assert_eq!(
+                        Sha256::digest(data)
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>(),
+                        "789e913053fec0edb2abf7396859826518a72dcf03cb8f570aea894b0ed0bfb5"
+                    );
+                }
                 if key == crate::replay::FILE {
                     demo_arenas.extend(crate::replay::read(data)?.iter().map(|demo| demo.arena));
                 }
@@ -198,7 +209,7 @@ mod tests {
             },
         )?;
         assert_eq!(reads, 437);
-        assert_eq!(files.len(), 1057);
+        assert_eq!(files.len(), 1058);
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
             assert_eq!(
