@@ -64,6 +64,21 @@ fn inspect(bytes: &[u8]) -> anyhow::Result<()> {
 
 Pass the bytes of the third block, for example `parts/0616_002.bin`. The bank and its clips borrow the input. Modes 0–3 have no stored keys. Mode 4 contains one signed value. Modes 5–7 have an initial key, intermediate ticks and an end key. Mode 7 keeps both signed values at each key. The reader preserves channel modes and trailing words. Assigning tracks to joints, interpolation, move timing and contact rules still need validation in OpenKumite.
 
+### Linking actions to clips
+
+`action::Directory` reads the second block of a motion bank. The first action
+ID is one past the base ID, and the final descriptor closes the last byte
+range. For each action the reader exposes the zero-based motion index,
+flags, three raw phase markers, a two-byte table entry and the original
+script slice. An action can use a shared header even when its own script
+is empty. The engine applies the one-based phase markers at runtime.
+
+A new conversion writes `parts/actions.bin` with the shared header and pair
+tables from the supplied executable. Profiles in the manifest include
+`motion.actions`, `motion.first_id` and `motion.tables`. Earlier exports
+remain suitable for motion sampling. Rerun with `--archive-only` into a fresh
+folder to obtain the action tables.
+
 ## Export layout
 
 `manifest.json` contains the catalog, counts and relative paths. `catalog.js` carries the same data for browsers opening local files. Archive entries include an ID, group, byte offset in ALLBIN, byte length and links to subresources. A character's `models` list retains repeated slots so consumers can distinguish shared references. The original binary stays in `raw/` even when a preview is available. Derived files go to `parts/`, `models/`, `images/`, `music/`, `movies/` and `sfx/`.

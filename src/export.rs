@@ -84,12 +84,32 @@ fn upload_images(
     Ok(())
 }
 
+// SLPM-86033 loads the common records for nonzero header IDs and
+// indexes the second table by the last header byte. Export only the small
+// data arrays consumed by the native reader.
+fn action_tables(exe: &[u8]) -> Result<Vec<u8>> {
+    use ok_tobal2_converter::action::{HEADERS, PAIRS, TABLE_SIZE};
+    let base = pack::dword(exe, 0x18)
+        .and_then(|n| n.checked_sub(2048))
+        .context("bad EXE load address")?;
+    let mut table = Vec::with_capacity(TABLE_SIZE);
+    for (address, n) in [(0x800c8b44usize + 8, HEADERS * 8), (0x800c570c, PAIRS * 2)] {
+        let start = address.checked_sub(base).context("bad action table base")?;
+        table.extend_from_slice(exe.get(start..start + n).context("short action table")?);
+    }
+    Ok(table)
+}
+
 pub fn resources(
     out: &Path,
     archive: &[u8],
+    exe: &[u8],
     index: &pack::Index,
     items: &mut Vec<Value>,
 ) -> Result<()> {
+    let packed = action_tables(exe)?;
+    let tables = ok_tobal2_converter::action::Tables::read(&packed)?;
+    fs::write(out.join("parts/actions.bin"), &packed)?;
     let mut previews = vec![vec![]; index.records.len()];
     for (i, entry) in index.records.iter().enumerate() {
         let b = entry.bytes(archive)?;
@@ -185,14 +205,23 @@ pub fn resources(
                 parts.get(2).context("missing motion data")?,
             )
             .with_context(|| format!("reading motion bank {i}"))?;
+            let directory = ok_tobal2_converter::action::Directory::read(
+                parts.get(1).context("missing actions")?,
+                bank.count(),
+            )
+            .with_context(|| format!("action directory {i}"))?;
             let mut durations = Vec::with_capacity(bank.count());
-            for n in 0..bank.count() {
+            for id in directory.ids() {
+                let action = directory
+                    .action(id, &tables)
+                    .with_context(|| format!("reading action {id} in bank {i}"))?;
+                let n = action.clip;
                 let clip = bank
                     .clip(n)
                     .with_context(|| format!("validating bank {i} clip {n}"))?;
                 durations.push(clip.end_tick);
             }
-            item["motion"] = json!({"bank":format!("parts/{i:04}_002.bin"),"end_ticks":durations});
+            item["motion"] = json!({"actions":format!("parts/{i:04}_001.bin"),"first_id":directory.ids().start,"tables":"parts/actions.bin","bank":format!("parts/{i:04}_002.bin"),"end_ticks":durations});
             item["detail"] = json!(format!(
                 "{} clips · Group {} · {} bytes",
                 bank.count(),
