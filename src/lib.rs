@@ -4,3 +4,4 @@ pub mod action;
 pub mod blocks;
 pub mod geometry;
 pub mod motion;
+pub mod texture;

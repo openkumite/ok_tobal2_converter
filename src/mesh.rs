@@ -1,11 +1,13 @@
 //! Neutral poses and axis conversion for the offline gallery only.
 use anyhow::Result;
-use ok_tobal2_converter::geometry::Geometry;
+use ok_tobal2_converter::{geometry::Geometry, texture};
+type Material = (String, Vec<[u16; 2]>);
 use std::{fmt::Write, fs, path::Path};
 
 pub struct Mesh {
     vertices: Vec<[i32; 3]>,
     faces: Vec<Vec<usize>>,
+    materials: Vec<Option<Material>>,
 }
 struct Rig([[i32; 3]; 20]);
 impl Rig {
@@ -46,12 +48,22 @@ impl Rig {
 impl Mesh {
     pub fn fighter(b: &[u8]) -> Option<Self> {
         let (rig, geometry) = Geometry::fighter(b)?;
-        Some(Self::preview(geometry, Some(Rig(rig))))
+        Some(Self::preview(geometry, Some(Rig(rig)), &[], 0))
     }
-    pub fn arena(parts: &[&[u8]]) -> Option<Self> {
-        Some(Self::preview(Geometry::arena(parts)?, None))
+    pub fn arena(
+        parts: &[&[u8]],
+        textures: &[(usize, texture::Texture)],
+        id: usize,
+    ) -> Option<Self> {
+        let geometry = Geometry::arena(parts)?;
+        Some(Self::preview(geometry, None, textures, id))
     }
-    fn preview(geometry: Geometry<'_>, rig: Option<Rig>) -> Self {
+    fn preview(
+        geometry: Geometry<'_>,
+        rig: Option<Rig>,
+        textures: &[(usize, texture::Texture)],
+        id: usize,
+    ) -> Self {
         let vertices = geometry
             .vertices
             .iter()
@@ -65,20 +77,38 @@ impl Mesh {
             .collect();
         // OBJ previews have no per-corner UVs. Drop repeated corners
         // here, without changing the draw packet used by the native renderer.
-        let faces = geometry
-            .faces
-            .iter()
-            .filter_map(|f| {
-                let mut face = Vec::with_capacity(4);
-                for &index in f.indices() {
-                    if !face.contains(&index) {
-                        face.push(index);
+        let mut faces = Vec::new();
+        let mut materials = Vec::new();
+        for packet in &geometry.faces {
+            let mut face = Vec::with_capacity(4);
+            let mapping = texture::resolve(packet, textures);
+            let mut uv = Vec::new();
+            for (i, &index) in packet.indices().iter().enumerate() {
+                if !face.contains(&index) {
+                    face.push(index);
+                    if let Some(map) = &mapping {
+                        uv.push(map.uv[i]);
                     }
                 }
-                (face.len() >= 3).then_some(face)
-            })
-            .collect();
-        Self { vertices, faces }
+            }
+            if face.len() >= 3 {
+                faces.push(face);
+                if !textures.is_empty() {
+                    materials.push(mapping.map(|m| {
+                        let offset = textures[m.texture].0;
+                        (
+                            format!("images/tim_{id:04}_{offset:06x}_{:02}.png", m.palette),
+                            uv,
+                        )
+                    }));
+                }
+            }
+        }
+        Self {
+            vertices,
+            faces,
+            materials,
+        }
     }
     pub fn save(&self, out: &Path, id: usize) -> Result<serde_json::Value> {
         let file = format!("models/{id:04}.obj");
@@ -94,11 +124,21 @@ impl Mesh {
             obj.push('\n');
         }
         fs::write(out.join(&file), obj)?;
-        let data = serde_json::to_string(&(&self.vertices, &self.faces))?;
+        let textured = self.materials.iter().flatten().count();
+        let data = if textured == 0 {
+            serde_json::to_string(&(&self.vertices, &self.faces))?
+        } else {
+            serde_json::to_string(&(&self.vertices, &self.faces, &self.materials))?
+        };
         fs::write(
             out.join(format!("models/{id:04}.js")),
             format!("window.tobalMesh({id},{data});\n"),
         )?;
-        Ok(serde_json::json!({"obj":file,"faces":self.faces.len(),"vertices":self.vertices.len()}))
+        let mut meta =
+            serde_json::json!({"obj":file,"faces":self.faces.len(),"vertices":self.vertices.len()});
+        if textured > 0 {
+            meta["textured"] = textured.into();
+        }
+        Ok(meta)
     }
 }

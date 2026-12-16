@@ -37,7 +37,7 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 | Movies | 18 STR clips converted to MP4 at 15 or 30 fps with audio. |
 | Motion, effects and sequences | 262 motion banks contain 11,928 clips. The gallery shows clip counts, raw blocks, group 4 texture previews and sequence files. Group 4 contains mixed resources. Their exact purpose is still being identified. |
 
-**Preview limits.** Meshes use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Textures are shown separately, and palette pairing for separate uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
+**Preview limits.** Fighter previews use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Arena faces with unresolved textures use gray shading. Palette pairing for separate character uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
 
 ## Native geometry reader
 
@@ -56,9 +56,24 @@ on the tested disc.
 
 Each face preserves draw order, repeated corners, opcode and original packet
 bytes. The caller can associate UVs and colors with their original corners.
-The gallery removes repeated corners only for the untextured preview. Existing
+Only the gallery and OBJ exporter remove repeated corners when building preview polygons. Existing
 exports already contain the source blocks. Regenerate the gallery from the
 disc to update previously exported OBJ and JavaScript models.
+
+## Arena textures
+
+The portable `texture` module scans TIM images, decodes pixels to RGBA and
+matches draw packets to the original texture page and palette. The
+`resolve` function returns the image index, palette number and corner UVs
+in image pixels. The gallery loads the same local PNGs as the image browser.
+It works directly from a file URL. Earlier models without UVs remain viewable.
+Regenerate the export to add texture mappings to earlier previews.
+
+On the tested SLPM-86033 disc, 19 of 22 arena meshes have texture matches
+and 13 have matches for every exported face. Arena 632 has 272 mapped faces.
+The gallery uses an orthographic camera and static geometry. Lighting, skies
+and animated effects still need game-specific playback. OBJ downloads contain
+geometry only.
 
 ## Native motion reader
 

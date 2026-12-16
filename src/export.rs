@@ -1,5 +1,6 @@
 use crate::{media, pack, rle};
 use anyhow::{Context, Result, ensure};
+use ok_tobal2_converter::texture;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 fn wave(
@@ -42,14 +43,14 @@ fn bank(
     }
     Ok(())
 }
-fn images(out: &Path, items: &mut Vec<Value>, data: &[u8], id: usize) -> Result<Vec<String>> {
-    let mut offset = 0;
+fn images(
+    out: &Path,
+    items: &mut Vec<Value>,
+    textures: &[(usize, texture::Texture)],
+    id: usize,
+) -> Result<Vec<String>> {
     let mut result = vec![];
-    while offset + 20 <= data.len() {
-        let Some(t) = media::Texture::parse(&data[offset..]) else {
-            offset += 4;
-            continue;
-        };
+    for (offset, t) in textures {
         let mut paths = vec![];
         for pal in 0..t.palettes {
             let path = format!("images/tim_{id:04}_{offset:06x}_{pal:02}.png");
@@ -59,7 +60,6 @@ fn images(out: &Path, items: &mut Vec<Value>, data: &[u8], id: usize) -> Result<
         }
         result.push(paths[0].clone());
         items.push(json!({"type":"Images","name":format!("TIM {id:04} / {offset:06X}"),"file":paths[0],"images":paths,"detail":format!("{} × {} · {} palettes",t.width,t.height,t.palettes),"id":id,"offset":offset}));
-        offset += t.size.next_multiple_of(4);
     }
     Ok(result)
 }
@@ -71,7 +71,7 @@ fn upload_images(
     id: usize,
     prefix: &str,
 ) -> Result<()> {
-    if let Some(textures) = media::uploads(data) {
+    if let Some(textures) = texture::uploads(data) {
         for (k, (x, y, t)) in textures.into_iter().enumerate() {
             let png = format!("images/{prefix}_{id:04}_{k:02}.png");
             t.image(0)
@@ -117,8 +117,13 @@ pub fn resources(
         fs::write(out.join(&file), b)?;
         let parts = pack::parts(b);
         let mut files = vec![];
+        let textures: Vec<_> = if entry.kind == 1 {
+            vec![]
+        } else {
+            texture::scan(b).collect()
+        };
         let mut mesh = if entry.kind == 3 {
-            crate::mesh::Mesh::arena(&parts)
+            crate::mesh::Mesh::arena(&parts, &textures, i)
         } else {
             None
         };
@@ -187,7 +192,7 @@ pub fn resources(
             offset += 48 + n;
         }
         if entry.kind != 1 {
-            previews[i].extend(images(out, items, b, i)?);
+            previews[i].extend(images(out, items, &textures, i)?);
         }
         let geometry = mesh.map(|m| m.save(out, i)).transpose()?;
         let (category, label) = match entry.kind {
