@@ -6,6 +6,7 @@ pub mod blocks;
 pub mod geometry;
 pub mod motion;
 pub mod play;
+pub mod quest;
 pub mod reaction;
 pub mod replay;
 pub mod rle;
