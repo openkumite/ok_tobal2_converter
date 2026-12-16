@@ -5,12 +5,12 @@ const records = new Map(items.filter(x => x.group !== undefined).map(x => [x.id,
 const categories = ["Characters","Arenas","Images","Music","SFX","Movies","VFX","Motion","Models","Sequences","Other"];
 const notes = {
   Characters: "Neutral poses are estimates. Select a fighter to inspect available models, texture sheets and original bundles.",
-  Arenas: "Stage geometry and texture sheets are shown separately. Some bundles contain textures only.",
+  Arenas: "Stage previews use available disc textures. Unresolved faces are shaded gray. Some bundles contain textures only.",
   Models: "Individual model bundles, including variants and records with no geometry.",
   Images: "Decoded TIMs and video memory uploads. Select an image to inspect its available palettes.",
   VFX: "Mixed group 4 resources, including effect textures. The original scripts and other blocks are available as binary files.",
   SFX: "Voice samples use the VAG header rate. Bank samples play at 22,050 Hz without instrument pitch changes.",
-  Motion: "Raw action and motion data from groups 2 and 7. Animation playback is unavailable.",
+  Motion: "Raw action and motion data from groups 2, 6 and 7. Animation playback is unavailable.",
   Sequences: "PlayStation sequence data. The original sound banks are catalogued separately.",
   Other: "Original resources and unindexed sectors. Record numbers follow the disc's file table."
 };
@@ -58,14 +58,47 @@ function meshData(id) {
   return meshes.get(id).promise;
 }
 
+// Texture images stay local. An affine transform maps the three UVs
+// directly onto an orthographic triangle, including mirrored tiles.
+function tile(ctx, img, points, uv, i, j, k) {
+  const [u,v]=uv[i], du=uv[j][0]-u, dv=uv[j][1]-v;
+  const su=uv[k][0]-u, sv=uv[k][1]-v, det=du*sv-dv*su;
+  if (!det) return false;
+  const p=points[i], q=points[j], r=points[k];
+  const dx=q[0]-p[0], dy=q[1]-p[1], sx=r[0]-p[0], sy=r[1]-p[1];
+  if (Math.abs(dx*sy-sx*dy)<0.01) return true;
+  const a=(dx*sv-sx*dv)/det, c=(sx*du-dx*su)/det;
+  const b=(dy*sv-sy*dv)/det, d=(sy*du-dy*su)/det;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(p[0],p[1]); ctx.lineTo(q[0],q[1]); ctx.lineTo(r[0],r[1]);
+  ctx.closePath(); ctx.clip();
+  ctx.transform(a,b,c,d,p[0]-a*(u+0.5)-c*(v+0.5),p[1]-b*(u+0.5)-d*(v+0.5));
+  ctx.drawImage(img,0,0);
+  ctx.restore();
+  return true;
+}
+async function materialImages(materials) {
+  const images=new Map();
+  const files=new Set(materials.filter(Boolean).map(m=>m[0]));
+  await Promise.all(Array.from(files,async file=>{
+    const img=new Image();
+    img.src=file;
+    try { await img.decode(); images.set(file,img); }
+    catch { /* Preserve the shaded mesh when a local image is missing. */ }
+  }));
+  return images;
+}
+
 async function drawModel(parent, entry, large=false) {
   const canvas = el("canvas");
-  canvas.setAttribute("aria-label",entry.name+" · untextured geometry");
   parent.replaceChildren(canvas);
-  let vertices, faces;
-  try { [vertices,faces] = await meshData(entry.id); }
+  let vertices, faces, materials;
+  try { [vertices,faces,materials=[]] = await meshData(entry.id); }
   catch { canvas.replaceWith(el("span","Mesh unavailable")); return; }
+  const images=await materialImages(materials);
   if (!canvas.isConnected) return;
+  canvas.setAttribute("aria-label",entry.name+(images.size?" · textured geometry":" · untextured geometry"));
   const ctx = canvas.getContext("2d");
   const stage = entry.type==="Arenas";
   let yaw = stage ? -0.66 : Math.PI+0.42, pitch = stage ? 0.63 : 0.08, zoom = 1;
@@ -82,11 +115,16 @@ async function drawModel(parent, entry, large=false) {
       const u=z*a-x*b;
       return [w/2+(x*a+z*b)*scale,h/2-(y*c-u*d)*scale,(u*c+y*d)*scale];
     });
-    const ordered=faces.map(face=>[face,face.reduce((z,i)=>z+projected[i][2],0)/face.length]).sort((a,b)=>a[1]-b[1]);
+    const ordered=faces.map((face,i)=>[face,face.reduce((z,i)=>z+projected[i][2],0)/face.length,materials[i]]).sort((a,b)=>a[1]-b[1]);
     ctx.clearRect(0,0,w,h);
     ctx.lineWidth=0.65;
-    for (const [face] of ordered) {
-      const [p,q,r]=face.map(i=>projected[i]);
+    ctx.imageSmoothingEnabled=false;
+    for (const [face,,material] of ordered) {
+      const corners=face.map(i=>projected[i]);
+      const img=material && images.get(material[0]);
+      if (img && tile(ctx,img,corners,material[1],0,1,2) &&
+          (face.length===3 || tile(ctx,img,corners,material[1],0,2,3))) continue;
+      const [p,q,r]=corners;
       const [x,y,z]=q.map((v,i)=>v-p[i]), [u,v,t]=r.map((f,i)=>f-p[i]);
       const nx=y*t-z*v, ny=z*u-x*t, nz=x*v-y*u;
       const light=(-0.35*nx-0.72*ny+0.58*nz)*Math.sign(nz)/(Math.hypot(nx,ny,nz)||1);
