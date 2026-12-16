@@ -4,10 +4,11 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 
 ## OpenKumite match pack
 
-The portable Rust API `play::extract` reads 35 records from a local
-SLPM-86033 disc plus the common action tables. Its 79 output files include
+The portable Rust API `play::extract` reads 38 records from a local
+SLPM-86033 disc plus the common action tables. Its 82 output files include
 all ten starting fighters in character select order, both battle costumes
-per fighter, the move banks, arena 632, the HUD and the portrait atlas.
+per fighter, the move banks, arena 632, the HUD, title and portrait atlases,
+and the two environments used by the menus.
 The Quest save slot does not add a starting fighter.
 
 The engine reads the same paths from a full gallery export. Reconvert older

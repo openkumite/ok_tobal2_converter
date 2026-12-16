@@ -43,7 +43,16 @@ pub fn extract(
             (usize::from(fighter.bank), 2),
         ]
     });
-    let common = [(4usize, 0), (632, 3), (1089, 0), (1093, 0), (1100, 0)];
+    let common = [
+        (4usize, 0),
+        (632, 3),
+        (635, 3),
+        (636, 3),
+        (1089, 0),
+        (1093, 0),
+        (1097, 0),
+        (1100, 0),
+    ];
     for (id, kind) in common.into_iter().chain(actors) {
         let row = &rows[id * 8..][..8];
         let sector = dword(row, 0).unwrap() as u32;
@@ -54,7 +63,7 @@ pub fn extract(
         );
         let data = fetch(sector, size)?;
         ensure!(data.len() == size as usize, "truncated resource {id}");
-        if matches!(id, 1089 | 1093 | 1100) {
+        if matches!(id, 1089 | 1093 | 1097 | 1100) {
             crate::vram::Vram::default().hud(id, &data)?;
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if kind == 3 {
@@ -147,7 +156,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 79);
+        assert_eq!(files, 82);
         Ok(())
     }
 }
