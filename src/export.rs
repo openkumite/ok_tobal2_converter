@@ -94,6 +94,10 @@ pub fn resources(
     let packed = ok_tobal2_converter::play::action_tables(exe)?;
     let tables = ok_tobal2_converter::action::Tables::read(&packed)?;
     fs::write(out.join("parts/actions.bin"), &packed)?;
+    fs::write(
+        out.join(ok_tobal2_converter::roster::CATALOG_FILE),
+        ok_tobal2_converter::roster::catalog(exe)?,
+    )?;
     let mut previews = vec![vec![]; index.records.len()];
     for (i, entry) in index.records.iter().enumerate() {
         let b = entry.bytes(archive)?;

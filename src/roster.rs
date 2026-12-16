@@ -51,3 +51,141 @@ mod tests {
         }
     }
 }
+
+// The normal fighters have two costumes with three detail slots each.
+// DMX has one entry. Quest fighters use one triplet and may reuse IDs.
+// Chocobo and Dog have an additional costume in a separate table range.
+pub fn model_slots(i: usize) -> Vec<usize> {
+    let mut slots: Vec<_> = match i {
+        0..=14 => (6 * i..6 * i + 6).collect(),
+        15 => vec![90],
+        _ => (91 + 3 * (i - 16)..94 + 3 * (i - 16)).collect(),
+    };
+    match i {
+        25 => slots.extend(0x1f0..0x1f3),
+        16 => slots.extend(0x1f3..0x1f6),
+        _ => {}
+    }
+    slots
+}
+
+use crate::blocks::{dword, word};
+use anyhow::{Context, Result, ensure};
+
+pub const PLAYABLE: usize = 200;
+pub const QUEST_START: usize = 15;
+pub const CATALOG_FILE: &str = "parts/roster.bin";
+/// Slot order follows the ten portraits, then the five bosses and the
+/// original numbered Quest list. Slot 15 in the executable is DMX, an empty
+/// model using Nork's bank. It is not the first Quest fighter.
+pub const fn disc_id(slot: usize) -> usize {
+    match slot {
+        2 => 3,
+        3 => 2,
+        0..=14 => slot,
+        _ => slot + 1,
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Character {
+    pub name: String,
+    pub models: [usize; 2],
+    pub bank: u16,
+}
+/// Extract names and identifiers from the player's executable. Do not
+/// include executable code or file-system paths in the portable catalog.
+pub fn catalog(exe: &[u8]) -> Result<Vec<u8>> {
+    let dir = crate::play::directory(exe)?;
+    let offset = dir.as_ptr() as usize - exe.as_ptr() as usize;
+    let base = dword(exe, 0x18)
+        .and_then(|n| n.checked_sub(2048))
+        .context("bad load address")?;
+    let mut bytes = Vec::with_capacity(PLAYABLE * 22);
+    for slot in 0..PLAYABLE {
+        let id = disc_id(slot);
+        let ptr = dword(exe, offset + 0x3138 + 4 * id)
+            .and_then(|p| p.checked_sub(base))
+            .context("invalid name pointer")?;
+        let data = exe.get(ptr..).context("name outside executable")?;
+        let end = data
+            .iter()
+            .take(64)
+            .position(|&c| c == 0)
+            .context("unterminated fighter name")?;
+        let name = std::str::from_utf8(&data[..end])?.trim();
+        ensure!(
+            !name.is_empty() && name.len() <= 16 && name.is_ascii(),
+            "invalid name for fighter {id}"
+        );
+        let slots = model_slots(id);
+        // Separate Quest entries for White Dog and Black Chocobo must
+        // not be available through a costume toggle before they are earned.
+        for j in [slots[1], if id < QUEST_START { slots[4] } else { slots[1] }] {
+            let model = word(exe, offset + 0x2b1c + 2 * j).context("missing model index")? & 0x3fff;
+            bytes.extend_from_slice(&(model as u16).to_le_bytes());
+        }
+        let bank = word(exe, offset + 0x6024 + id * 2).context("missing move index")?;
+        bytes.extend_from_slice(&(bank as u16).to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.resize(bytes.len() + 16 - name.len(), 0);
+    }
+    parse(&bytes)?;
+    Ok(bytes)
+}
+pub fn parse(bytes: &[u8]) -> Result<Vec<Character>> {
+    ensure!(bytes.len() == PLAYABLE * 22, "incomplete Tobal 2 catalog");
+    let mut actors = Vec::with_capacity(PLAYABLE);
+    for (slot, row) in bytes.as_chunks::<22>().0.iter().enumerate() {
+        let get = |i| u16::from_le_bytes([row[i], row[i + 1]]);
+        let models = [usize::from(get(0)), usize::from(get(2))];
+        let bank = get(4);
+        let name = std::str::from_utf8(&row[6..])?.trim_end_matches('\0');
+        ensure!(
+            !name.is_empty() && name.bytes().all(|b| b == b' ' || b.is_ascii_graphic()),
+            "invalid character name"
+        );
+        ensure!(
+            models.iter().all(|id| (12..616).contains(id)),
+            "invalid battle mesh"
+        );
+        if slot < QUEST_START {
+            ensure!(
+                (616..632).contains(&bank) && models[1] == models[0] + 3,
+                "invalid costume pair"
+            );
+        } else {
+            ensure!(
+                bank as usize == 677 + slot - QUEST_START && models[0] == models[1],
+                "invalid Quest entry"
+            );
+        }
+        if let Some(starter) = STARTERS.get(slot) {
+            ensure!(
+                bank == starter.bank && models == starter.models,
+                "wrong starter order"
+            );
+        }
+        actors.push(Character {
+            name: name.to_owned(),
+            models,
+            bank,
+        });
+    }
+    Ok(actors)
+}
+
+#[test]
+fn catalog_skips_the_reserved_character() {
+    assert_eq!(
+        [
+            disc_id(2),
+            disc_id(3),
+            disc_id(14),
+            disc_id(15),
+            disc_id(199)
+        ],
+        [3, 2, 14, 16, 200]
+    );
+    assert!(parse(&[]).is_err());
+    assert!(parse(&[0; PLAYABLE * 22]).is_err());
+}

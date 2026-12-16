@@ -28,22 +28,7 @@ pub struct Index {
     pub roster: Vec<Fighter>,
     pub gaps: Vec<(usize, usize)>,
 }
-// The normal fighters have two costumes with three detail slots each.
-// DMX has one entry. Quest fighters use one triplet and may reuse IDs.
-// Chocobo and Dog have an additional costume in a separate table range.
-fn model_slots(i: usize) -> Vec<usize> {
-    let mut slots: Vec<_> = match i {
-        0..=14 => (6 * i..6 * i + 6).collect(),
-        15 => vec![90],
-        _ => (91 + 3 * (i - 16)..94 + 3 * (i - 16)).collect(),
-    };
-    match i {
-        25 => slots.extend(0x1f0..0x1f3),
-        16 => slots.extend(0x1f3..0x1f6),
-        _ => {}
-    }
-    slots
-}
+use ok_tobal2_converter::roster::model_slots;
 impl Index {
     pub fn read(exe: &[u8], archive: &[u8]) -> Result<Self> {
         ensure!(
