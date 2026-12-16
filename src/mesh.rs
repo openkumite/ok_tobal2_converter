@@ -78,34 +78,44 @@ impl Mesh {
     }
     pub fn arena(parts: &[&[u8]]) -> Option<Self> {
         let mut mesh = Self::default();
-        for (idx, &b) in parts.iter().enumerate().take(3).skip(1) {
-            let Some(n) = dword(b, 0) else { continue };
-            let (start, count) = if idx == 1 && n == 0x80000002 {
-                let n = dword(b, 4)?;
-                if n > 1024 {
-                    continue;
-                }
-                (8 + 8 * n, n + 1)
-            } else if idx == 2 && (16..=4096).contains(&n) {
-                (12, (n - 4) / 12)
-            } else {
-                continue;
-            };
-            for i in 0..count {
-                let Some(offset) = dword(b, start + i * 12) else {
-                    break;
-                };
-                let Some(block) = b.get(offset..) else {
-                    continue;
-                };
-                let (nv, nf) = (mesh.vertices.len(), mesh.faces.len());
-                if mesh.batch(block, 16, None).is_none() {
-                    mesh.vertices.truncate(nv);
-                    mesh.faces.truncate(nf);
-                }
+        let main = *parts.get(1)?;
+        // Some stages wrap several layers in a second block directory.
+        let layers = if dword(main, 0)? == u32::MAX as usize {
+            crate::pack::parts(&main[4..])
+        } else {
+            vec![main]
+        };
+        for b in layers {
+            if dword(b, 0) == Some(0x80000002)
+                && let Some(n @ 0..=1024) = dword(b, 4)
+            {
+                mesh.objects(b, 8 + 8 * n, n + 1);
             }
         }
+        if let Some(b) = parts.get(2)
+            && let Some(n @ 16..=4096) = dword(b, 0)
+        {
+            mesh.objects(b, 12, (n - 4) / 12);
+        }
         (!mesh.faces.is_empty()).then_some(mesh)
+    }
+    fn objects(&mut self, b: &[u8], start: usize, count: usize) {
+        for i in 0..count {
+            let Some(offset) = dword(b, start + i * 12) else {
+                break;
+            };
+            if offset == 0 {
+                continue;
+            }
+            let Some(block) = b.get(offset..) else {
+                continue;
+            };
+            let (nv, nf) = (self.vertices.len(), self.faces.len());
+            if self.batch(block, 16, None).is_none() {
+                self.vertices.truncate(nv);
+                self.faces.truncate(nf);
+            }
+        }
     }
     fn batch(&mut self, b: &[u8], mut pc: usize, rig: Option<&Rig>) -> Option<()> {
         let mut f = dword(b, 0)?;
@@ -143,8 +153,10 @@ impl Mesh {
                         });
                     }
                 }
-                24..=35 => {
+                13 | 19 | 24..=35 => {
                     let size = match op & !1 {
+                        12 => 24,
+                        18 => 16,
                         24 => 8,
                         26 => 8,
                         28 | 30 => 20,
@@ -157,8 +169,19 @@ impl Mesh {
                     }
                     for _ in 0..arg {
                         let mut face = Vec::with_capacity(4);
-                        for &j in b.get(f..f + 3 + (op as usize & 1))? {
-                            let k = slots[j as usize]?;
+                        for j in 0..3 + (op as usize & 1) {
+                            // Older stage records store byte offsets into a
+                            // word table, later batches store byte indices.
+                            let slot = if op < 24 {
+                                let offset = dword(b, f + j * 4)?;
+                                if !offset.is_multiple_of(4) {
+                                    return None;
+                                }
+                                offset / 4
+                            } else {
+                                usize::from(*b.get(f + j)?)
+                            };
+                            let k = (*slots.get(slot)?)?;
                             if !face.contains(&k) {
                                 face.push(k)
                             }
@@ -222,5 +245,26 @@ mod tests {
         for n in 0..b.len() {
             assert!(Mesh::default().batch(&b[..n], 16, None).is_none());
         }
+    }
+}
+
+#[test]
+fn stage_quad_offsets_are_aligned_and_bounded() {
+    let mut b = vec![0u8; 88];
+    for (i, n) in [72u32, 40, 72, 88, 1, 0, 4, 19, 1, 0]
+        .into_iter()
+        .enumerate()
+    {
+        b[4 * i..4 * i + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    b[72] = 12;
+    b[76] = 8;
+    b[80] = 4;
+    let mut mesh = Mesh::default();
+    mesh.batch(&b, 16, None).unwrap();
+    assert_eq!(mesh.faces, [vec![3, 2, 1, 0]]);
+    for invalid in [11, 16, 255] {
+        b[72] = invalid;
+        assert!(Mesh::default().batch(&b, 16, None).is_none());
     }
 }

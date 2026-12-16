@@ -31,7 +31,7 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 | Archive | 1,362 indexed records, unindexed sector ranges and nested blocks. The first four model blocks are decompressed when present. |
 | Characters | 201 named slots. 200 link to geometry. The DMX entry references a placeholder. The first 15 slots have two outfit sets. |
 | Models | 500 bundles, including variants and empty detail levels. 309 have a mesh preview. |
-| Arenas | 28 bundles with texture sheets. 21 also have a geometry preview. |
+| Arenas | 28 bundles with texture sheets. 22 also have a geometry preview. |
 | Images | 2,937 PNG files from TIMs and VRAM uploads, including palette variants. |
 | Music and sound | 24 XA streams as FLAC and 932 VAG or VAB samples as WAV. VAG uses the header rate. VAB previews use 22,050 Hz without instrument pitch or envelopes. |
 | Movies | 18 STR clips converted to MP4 at 15 or 30 fps with audio. |
