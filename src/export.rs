@@ -84,22 +84,6 @@ fn upload_images(
     Ok(())
 }
 
-// SLPM-86033 loads the common records for nonzero header IDs and
-// indexes the second table by the last header byte. Export only the small
-// data arrays consumed by the native reader.
-fn action_tables(exe: &[u8]) -> Result<Vec<u8>> {
-    use ok_tobal2_converter::action::{HEADERS, PAIRS, TABLE_SIZE};
-    let base = pack::dword(exe, 0x18)
-        .and_then(|n| n.checked_sub(2048))
-        .context("bad EXE load address")?;
-    let mut table = Vec::with_capacity(TABLE_SIZE);
-    for (address, n) in [(0x800c8b44usize + 8, HEADERS * 8), (0x800c570c, PAIRS * 2)] {
-        let start = address.checked_sub(base).context("bad action table base")?;
-        table.extend_from_slice(exe.get(start..start + n).context("short action table")?);
-    }
-    Ok(table)
-}
-
 pub fn resources(
     out: &Path,
     archive: &[u8],
@@ -107,7 +91,7 @@ pub fn resources(
     index: &pack::Index,
     items: &mut Vec<Value>,
 ) -> Result<()> {
-    let packed = action_tables(exe)?;
+    let packed = ok_tobal2_converter::play::action_tables(exe)?;
     let tables = ok_tobal2_converter::action::Tables::read(&packed)?;
     fs::write(out.join("parts/actions.bin"), &packed)?;
     let mut previews = vec![vec![]; index.records.len()];

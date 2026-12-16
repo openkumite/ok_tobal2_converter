@@ -1,0 +1,138 @@
+//! Small two-fighter pack for OpenKumite. Read only the records the fight uses.
+use crate::blocks::{dword, parts};
+use anyhow::{Context, Result, ensure};
+pub fn directory(exe: &[u8]) -> Result<&[u8]> {
+    ensure!(exe.starts_with(b"PS-X EXE"), "Expected SLPM-86033");
+    // Find the first six-part character pack and verify the entire table.
+    let anchor = exe
+        .windows(12)
+        .position(|x| x == [0x69, 9, 0, 0, 1, 0xd0, 0x61, 0, 0x76, 9, 0, 0])
+        .context("unrecognized ALLBIN table revision")?;
+    let start = anchor.checked_sub(12 * 8).context("truncated file index")?;
+    exe.get(start..start + 1362 * 8).context("short file index")
+}
+// SLPM-86033 loads the common records for nonzero header IDs and
+// indexes the second table by the last header byte. Export only the small
+// data arrays consumed by the native reader.
+pub fn action_tables(exe: &[u8]) -> Result<Vec<u8>> {
+    use crate::action::{HEADERS, PAIRS, TABLE_SIZE};
+    let base = dword(exe, 0x18)
+        .and_then(|n| n.checked_sub(2048))
+        .context("bad EXE load address")?;
+    let mut table = Vec::with_capacity(TABLE_SIZE);
+    for (address, n) in [(0x800c8b44usize + 8, HEADERS * 8), (0x800c570c, PAIRS * 2)] {
+        let start = address.checked_sub(base).context("bad action table base")?;
+        table.extend_from_slice(exe.get(start..start + n).context("short action table")?);
+    }
+    Ok(table)
+}
+
+/// Fetch takes an ALLBIN sector and byte count. Keep the same relative
+/// names as the desktop archive export so both layouts work unchanged.
+pub fn extract(
+    exe: &[u8],
+    mut fetch: impl FnMut(u32, u32) -> Result<Vec<u8>>,
+    mut write: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let rows = directory(exe)?;
+    write("parts/actions.bin", &action_tables(exe)?)?;
+    for (id, kind) in [(4usize, 0), (14, 1), (20, 1), (616, 2), (618, 2), (632, 3)] {
+        let row = &rows[id * 8..][..8];
+        let sector = dword(row, 0).unwrap() as u32;
+        let size = (dword(row, 4).unwrap() >> 8) as u32;
+        ensure!(
+            row[4] == kind && (1..=1024 * 1024).contains(&size),
+            "unexpected Tobal 2 resource {id}"
+        );
+        let data = fetch(sector, size)?;
+        ensure!(data.len() == size as usize, "truncated resource {id}");
+        if kind == 3 {
+            ensure!(
+                crate::geometry::Geometry::arena(&parts(&data)).is_some(),
+                "missing arena"
+            );
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        } else {
+            let blocks = parts(&data);
+            ensure!(blocks.len() >= 3, "missing blocks in {id}");
+            for (j, b) in blocks.iter().take(3).enumerate() {
+                if kind == 1 && j == 1 {
+                    continue;
+                }
+                let name = format!("parts/{id:04}_{j:03}.bin");
+                if kind == 1 {
+                    let decoded = crate::rle::decode(b)?;
+                    if j == 0 {
+                        ensure!(
+                            crate::geometry::Geometry::fighter(&decoded).is_some(),
+                            "invalid fighter {id}"
+                        );
+                    }
+                    write(&name, &decoded)?;
+                } else {
+                    if j == 2 {
+                        crate::motion::Bank::read(b)?;
+                    }
+                    write(&name, b)?;
+                }
+            }
+        }
+    }
+    write(
+        "manifest.json",
+        br#"{"format":1,"pack":"tobal2","disc":"SLPM-86033"}"#,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unrelated_executables_cannot_create_packs() {
+        assert!(extract(b"PS-X EXE", |_, _| panic!(), |_, _| panic!()).is_err());
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    #[ignore = "needs OK_TOBAL2_CUE and OK_TOBAL2_EXPORT"]
+    fn pack_matches_gallery() -> Result<()> {
+        use ok_converter_common::disc::{Disc, Iso};
+        let root =
+            std::path::PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").context("export")?);
+        let disc = Disc::open_path(&std::path::PathBuf::from(
+            std::env::var_os("OK_TOBAL2_CUE").context("cue")?,
+        ))?;
+        let mut iso = Iso::open(disc.data()?)?;
+        let (l, n) = iso.find("SLPM_860.33").context("exe")?;
+        let exe = iso.read_file(l, n)?;
+        let (l, _) = iso.find("ALLBIN.BIN").context("archive")?;
+        let mut files = 0;
+        extract(
+            &exe,
+            |sector, size| iso.read_file(l + sector, size),
+            |key, data| {
+                if key != "manifest.json" {
+                    assert_eq!(std::fs::read(root.join(key))?.as_slice(), data, "{key}");
+                }
+                if matches!(key, "parts/0014_000.bin" | "parts/0020_000.bin") {
+                    let (_, mesh) =
+                        crate::geometry::Geometry::fighter(data).context("fighter mesh")?;
+                    for f in &mesh.faces {
+                        assert!(
+                            f.color.is_some()
+                                || f.indices()
+                                    .iter()
+                                    .all(|&i| mesh.vertices[i].color.is_some()),
+                            "{key} packet {}",
+                            f.opcode
+                        );
+                    }
+                }
+                files += 1;
+                Ok(())
+            },
+        )?;
+        assert_eq!(files, 16);
+        Ok(())
+    }
+}

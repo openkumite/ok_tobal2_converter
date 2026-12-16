@@ -53,15 +53,8 @@ impl Index {
         let base = dword(exe, 0x18)
             .and_then(|x| x.checked_sub(2048))
             .context("invalid load address")?;
-        // Find the first six-part character pack and verify the entire table.
-        let anchor = exe
-            .windows(12)
-            .position(|x| x == [0x69, 9, 0, 0, 1, 0xd0, 0x61, 0, 0x76, 9, 0, 0])
-            .context("unrecognized ALLBIN table revision")?;
-        let start = anchor.checked_sub(12 * 8).context("truncated file index")?;
-        let table = exe
-            .get(start..start + 1362 * 8)
-            .context("short file index")?;
+        let table = ok_tobal2_converter::play::directory(exe)?;
+        let start = table.as_ptr().addr() - exe.as_ptr().addr();
         let mut records = vec![];
         let mut used = BTreeSet::new();
         for row in table.as_chunks::<8>().0 {

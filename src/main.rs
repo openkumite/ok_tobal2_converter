@@ -2,7 +2,7 @@ mod export;
 mod media;
 mod mesh;
 mod pack;
-mod rle;
+use ok_tobal2_converter::rle;
 mod streams;
 use anyhow::{Context, Result, ensure};
 use ok_converter_common::disc::{Disc, Iso};

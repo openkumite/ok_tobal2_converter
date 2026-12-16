@@ -7,12 +7,16 @@ use crate::blocks::{dword, word};
 pub struct Vertex {
     pub bone: usize,
     pub position: [i32; 3],
+    /// Smooth fighter packets store one RGB word per vertex.
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug)]
 pub struct Face<'a> {
     corners: [usize; 4],
     pub opcode: u8,
+    /// Flat fighter packets select one entry from the current color group.
+    pub color: Option<[u8; 3]>,
     /// Original packet, including any palette, page, color and UV fields.
     pub packet: &'a [u8],
 }
@@ -63,7 +67,7 @@ impl<'a> Geometry<'a> {
         let rig = dimensions(b)?;
         let mut mesh = Self::default();
         let first = dword(b, 20)?.checked_add(16)?;
-        mesh.batch(b, first)?;
+        mesh.batch(b, first, true)?;
         (!mesh.faces.is_empty()).then_some((rig, mesh))
     }
     /// Main layers in block 1 and optional scenery in block 2. Unknown
@@ -108,13 +112,13 @@ impl<'a> Geometry<'a> {
                 continue;
             };
             let (nv, nf) = (self.vertices.len(), self.faces.len());
-            if self.batch(block, 16).is_none() {
+            if self.batch(block, 16, false).is_none() {
                 self.vertices.truncate(nv);
                 self.faces.truncate(nf);
             }
         }
     }
-    fn batch(&mut self, b: &'a [u8], mut pc: usize) -> Option<()> {
+    fn batch(&mut self, b: &'a [u8], mut pc: usize, fighter: bool) -> Option<()> {
         let mut f = dword(b, 0)?;
         let mut v = dword(b, 4)?;
         let stop = dword(b, 8)?;
@@ -123,6 +127,16 @@ impl<'a> Geometry<'a> {
             return None;
         }
         let commands = b.get(..v)?;
+        // Fighter colors follow the packets. Op 2 consumes one word for
+        // each position, including duplicated seams. Op 1 uses a palette
+        // shared by several flat packets until op -7 advances its byte offset.
+        let mut colors = end;
+        let rgb = |offset: usize| -> Option<[u8; 3]> {
+            if !fighter {
+                return None;
+            }
+            b.get(offset..offset.checked_add(3)?)?.try_into().ok()
+        };
         let mut slots = [None; 256];
         let mut bone = 0;
         while pc.checked_add(4)? <= commands.len() {
@@ -147,6 +161,13 @@ impl<'a> Geometry<'a> {
                         self.vertices.push(Vertex {
                             bone,
                             position: [x, y, z],
+                            color: if op == 2 {
+                                let value = rgb(colors);
+                                colors = colors.checked_add(4)?;
+                                value
+                            } else {
+                                None
+                            },
                         });
                     }
                 }
@@ -183,12 +204,18 @@ impl<'a> Geometry<'a> {
                         self.faces.push(Face {
                             corners: face,
                             opcode: op as u8,
+                            color: if (24..=31).contains(&op) {
+                                rgb(colors.checked_add(usize::from(b[f + 5]) * 4)?)
+                            } else {
+                                None
+                            },
                             packet: &b[f..f + size],
                         });
                         f += size;
                     }
                 }
-                -7 | 3 | 6 => {}
+                -7 => colors = colors.checked_add(arg)?,
+                3 | 6 => {}
                 _ => return None,
             }
         }
@@ -248,13 +275,13 @@ mod tests {
         b[36] = 33;
         b[75] = 1;
         let mut geometry = Geometry::default();
-        geometry.batch(&b, 16).unwrap();
+        geometry.batch(&b, 16, false).unwrap();
         assert_eq!(geometry.vertices[0].bone, 34);
         assert_eq!(geometry.vertices[0].position, [1, -1, 3]);
         assert_eq!(geometry.faces[0].indices(), [0, 1, 2, 1]);
         b[24] = 2;
         b[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(Geometry::default().batch(&b, 16).is_none());
+        assert!(Geometry::default().batch(&b, 16, false).is_none());
     }
 
     #[test]
@@ -269,14 +296,14 @@ mod tests {
         b[40..46].copy_from_slice(&[1, 0, 2, 0, 3, 0]);
         b[64..].copy_from_slice(&[4, 5, 6, 0]);
         let mut mesh = Geometry::default();
-        mesh.batch(&b, 16).unwrap();
+        mesh.batch(&b, 16, false).unwrap();
         assert_eq!(mesh.faces[0].indices(), [0, 1, 2]);
         assert_eq!(mesh.vertices[0].position, [1, 2, 3]);
         b[64] = 3;
-        assert!(Geometry::default().batch(&b, 16).is_none());
+        assert!(Geometry::default().batch(&b, 16, false).is_none());
         b[64] = 4;
         for n in 0..b.len() {
-            assert!(Geometry::default().batch(&b[..n], 16).is_none());
+            assert!(Geometry::default().batch(&b[..n], 16, false).is_none());
         }
     }
 }
@@ -294,10 +321,10 @@ fn stage_quad_offsets_are_aligned_and_bounded() {
     b[76] = 8;
     b[80] = 4;
     let mut mesh = Geometry::default();
-    mesh.batch(&b, 16).unwrap();
+    mesh.batch(&b, 16, false).unwrap();
     assert_eq!(mesh.faces[0].indices(), [3, 2, 1, 0]);
     for invalid in [11, 16, 255] {
         b[72] = invalid;
-        assert!(Geometry::default().batch(&b, 16).is_none());
+        assert!(Geometry::default().batch(&b, 16, false).is_none());
     }
 }
