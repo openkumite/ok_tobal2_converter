@@ -95,6 +95,9 @@ pub fn resources(
         out.join(ok_tobal2_converter::reaction::FILE),
         ok_tobal2_converter::reaction::extract(exe)?,
     )?;
+    if let Some(line) = ok_tobal2_converter::quest::prologue(exe) {
+        fs::write(out.join(ok_tobal2_converter::quest::INTRO), line)?;
+    }
     let packed = ok_tobal2_converter::play::action_tables(exe)?;
     let tables = ok_tobal2_converter::action::Tables::read(&packed)?;
     fs::write(out.join("parts/actions.bin"), &packed)?;
