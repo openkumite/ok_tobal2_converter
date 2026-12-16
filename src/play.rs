@@ -50,6 +50,7 @@ pub fn extract(
         .collect::<std::collections::BTreeSet<_>>();
     let common = [
         (4usize, 0),
+        (908, 2), // shared Quest actions in the 0x8e00 range
         (632, 3),
         (635, 3),
         (636, 3),
@@ -174,7 +175,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 1043);
+        assert_eq!(files, 1046);
         Ok(())
     }
 }
