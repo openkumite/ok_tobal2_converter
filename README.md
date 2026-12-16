@@ -4,20 +4,24 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 
 ## OpenKumite match pack
 
-The portable Rust API `play::extract` reads the executable tables and eight
-ALLBIN records from a local SLPM-86033 disc. It writes Chuji, Epon, their
-move banks, shared motions, arena 632 and two match interface records. The engine reads the same paths
-from a full gallery export. The compact pack omits the gallery, unrelated
-assets and executable code. No FFmpeg or desktop filesystem is required.
+The portable Rust API `play::extract` reads 35 records from a local
+SLPM-86033 disc plus the common action tables. Its 79 output files include
+all ten starting fighters in character select order, both battle costumes
+per fighter, the move banks, arena 632, the HUD and the portrait atlas.
+The Quest save slot does not add a starting fighter.
+
+The engine reads the same paths from a full gallery export. Reconvert older
+compact packs to include the complete starting lineup. The compact pack
+omits the gallery, unrelated assets and executable code. No FFmpeg or desktop
+filesystem is required.
 
 The mesh reader exposes RGB values on smooth vertices and flat faces.
 Flat packets select a color from a shared group until the draw list advances
 the palette offset. Texture mapping is independent of these colors. The native match also uses
 actor normals, stage corner colors and the original texture page and palette
-coordinates. Arena 632 uses the battle models in records 13 and 19
+coordinates. For example, Chuji and Epon use battle models in records 13 and 19
 for the first costumes. The higher-detail variants in 14 and 20 remain
-available in the gallery. Reconvert an older compact pack to include
-the match models and interface graphics.
+available in the gallery.
 
 To check the pack against your own export, set `OK_TOBAL2_CUE` to the CUE
 path and `OK_TOBAL2_EXPORT` to the export directory, then run
