@@ -172,14 +172,35 @@ pub fn resources(
         let geometry = mesh.map(|m| m.save(out, i)).transpose()?;
         let (category, label) = match entry.kind {
             1 if parts.len() == 6 => ("Models", "Model bundle"),
-            2 => ("Motion", "Motion bundle"),
+            2 | 6 => ("Motion", "Motion bundle"),
             3 => ("Arenas", "Arena"),
             4 => ("VFX", "Group 4 bundle"),
             7 => ("Motion", "Action bundle"),
             _ if b.starts_with(b"pQES") => ("Sequences", "SEQ"),
             _ => ("Other", "Resource"),
         };
-        items.push(json!({"type":category,"mesh":geometry,"name":format!("{label} {i:04}"),"detail":format!("Group {} · {} bytes · {} blocks",entry.kind,entry.size,parts.len()),"file":file,"images":previews[i],"parts":files,"id":i,"group":entry.kind,"offset":entry.sector*2048,"bytes":entry.size}));
+        let mut item = json!({"type":category,"mesh":geometry,"name":format!("{label} {i:04}"),"detail":format!("Group {} · {} bytes · {} blocks",entry.kind,entry.size,parts.len()),"file":file,"images":previews[i],"parts":files,"id":i,"group":entry.kind,"offset":entry.sector*2048,"bytes":entry.size});
+        if matches!(entry.kind, 2 | 6 | 7) {
+            let bank = ok_tobal2_converter::motion::Bank::read(
+                parts.get(2).context("missing motion data")?,
+            )
+            .with_context(|| format!("reading motion bank {i}"))?;
+            let mut durations = Vec::with_capacity(bank.count());
+            for n in 0..bank.count() {
+                let clip = bank
+                    .clip(n)
+                    .with_context(|| format!("validating bank {i} clip {n}"))?;
+                durations.push(clip.end_tick);
+            }
+            item["motion"] = json!({"bank":format!("parts/{i:04}_002.bin"),"end_ticks":durations});
+            item["detail"] = json!(format!(
+                "{} clips · Group {} · {} bytes",
+                bank.count(),
+                entry.kind,
+                entry.size
+            ));
+        }
+        items.push(item);
     }
     for &(start, sectors) in &index.gaps {
         let path = format!("raw/gap_{start:05}.bin");

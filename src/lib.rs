@@ -1,0 +1,3 @@
+//! Platform-independent readers for Tobal 2 resources from the player's disc.
+//! Disable default features to use just these readers without the desktop CLI.
+pub mod motion;

@@ -35,9 +35,34 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 | Images | 2,937 PNG files from TIMs and VRAM uploads, including palette variants. |
 | Music and sound | 24 XA streams as FLAC and 932 VAG or VAB samples as WAV. VAG uses the header rate. VAB previews use 22,050 Hz without instrument pitch or envelopes. |
 | Movies | 18 STR clips converted to MP4 at 15 or 30 fps with audio. |
-| Motion, effects and sequences | The gallery exposes raw blocks, group 4 texture previews and sequence files. Group 4 contains mixed resources. Their exact purpose is still being identified. |
+| Motion, effects and sequences | 262 motion banks contain 11,928 clips. The gallery shows clip counts, raw blocks, group 4 texture previews and sequence files. Group 4 contains mixed resources. Their exact purpose is still being identified. |
 
 **Preview limits.** Meshes use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Textures are shown separately, and palette pairing for separate uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
+
+## Native motion reader
+
+The Rust library can read the motion data in existing exports. With default features disabled the reader builds for desktop, browser WebAssembly and Android without the disc reader, media tools or gallery. The CLI validates every clip during conversion and adds `motion.bank` and `motion.end_ticks` to the corresponding manifest items. Three entries on the tested disc (704–706) are empty banks.
+
+```rust
+use ok_tobal2_converter::motion::Bank;
+
+fn inspect(bytes: &[u8]) -> anyhow::Result<()> {
+    let bank = Bank::read(bytes)?;
+    for index in 0..bank.count() {
+        let clip = bank.clip(index)?;
+        for channel in &clip.tracks {
+            for i in 0..channel.key_count() {
+                if let Some(key) = channel.key(i) {
+                    println!("{} {} {}", channel.mode(), key.tick, key.value);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+```
+
+Pass the bytes of the third block, for example `parts/0616_002.bin`. The bank and its clips borrow the input. Modes 0–3 have no stored keys. Mode 4 contains one signed value. Modes 5–7 have an initial key, intermediate ticks and an end key. Mode 7 keeps both signed values at each key. The reader preserves channel modes and trailing words. Assigning tracks to joints, interpolation, move timing and contact rules still need validation in OpenKumite.
 
 ## Export layout
 
@@ -55,3 +80,7 @@ node --check gallery/gallery.js
 ```
 
 The tests use synthetic data. Disc access and decoding use the pinned [OpenKumite converter common library](https://github.com/openkumite/ok_converter_common).
+
+## License
+
+The [MIT license](LICENSE) covers the converter code. It grants no rights to the game, its disc contents or extracted resources.
