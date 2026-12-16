@@ -147,6 +147,13 @@ mod tests {
         let (l, n) = iso.find("SLPM_860.33").context("exe")?;
         let exe = iso.read_file(l, n)?;
         let (l, _) = iso.find("ALLBIN.BIN").context("archive")?;
+        let packed = action_tables(&exe)?;
+        let tables = crate::action::Tables::read(&packed)?;
+        let shared = std::fs::read(root.join("parts/0004_001.bin"))?;
+        let common = crate::action::Directory::read(&shared, 768)?;
+        for id in common.ids() {
+            common.action(id, &tables)?;
+        }
         let mut files = std::collections::BTreeSet::new();
         let mut reads = 0;
         let mut demo_arenas = std::collections::BTreeSet::new();
