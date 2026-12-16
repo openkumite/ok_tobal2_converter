@@ -32,12 +32,12 @@ pub struct Texture<'a> {
     pub height: usize,
     pub palettes: usize,
     pub size: usize,
-    depth: usize,
-    origin: [usize; 2],
-    palette_origin: [usize; 2],
-    palette_stride: usize,
-    pixels: &'a [u8],
-    clut: &'a [u8],
+    pub(crate) depth: usize,
+    pub(crate) origin: [usize; 2],
+    pub(crate) palette_origin: [usize; 2],
+    pub(crate) palette_stride: usize,
+    pub(crate) pixels: &'a [u8],
+    pub(crate) clut: &'a [u8],
 }
 impl<'a> Texture<'a> {
     pub fn parse(bytes: &'a [u8]) -> Option<Self> {

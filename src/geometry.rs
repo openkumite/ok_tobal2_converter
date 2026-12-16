@@ -7,6 +7,8 @@ use crate::blocks::{dword, word};
 pub struct Vertex {
     pub bone: usize,
     pub position: [i32; 3],
+    /// Actor-local normal in signed 12-bit fixed point.
+    pub normal: Option<[i32; 3]>,
     /// Smooth fighter packets store one RGB word per vertex.
     pub color: Option<[u8; 3]>,
 }
@@ -15,6 +17,9 @@ pub struct Vertex {
 pub struct Face<'a> {
     corners: [usize; 4],
     pub opcode: u8,
+    pub normal: Option<[i32; 3]>,
+    /// Per-corner modulation from a stage packet.
+    pub shades: [Option<[u8; 3]>; 4],
     /// Flat fighter packets select one entry from the current color group.
     pub color: Option<[u8; 3]>,
     /// Original packet, including any palette, page, color and UV fields.
@@ -130,11 +135,9 @@ impl<'a> Geometry<'a> {
         // Fighter colors follow the packets. Op 2 consumes one word for
         // each position, including duplicated seams. Op 1 uses a palette
         // shared by several flat packets until op -7 advances its byte offset.
+        let mut normals = stop;
         let mut colors = end;
         let rgb = |offset: usize| -> Option<[u8; 3]> {
-            if !fighter {
-                return None;
-            }
             b.get(offset..offset.checked_add(3)?)?.try_into().ok()
         };
         let mut slots = [None; 256];
@@ -161,6 +164,13 @@ impl<'a> Geometry<'a> {
                         self.vertices.push(Vertex {
                             bone,
                             position: [x, y, z],
+                            normal: if op == 2 && fighter {
+                                let normal = triple(b.get(..dword(b, 0)?)?, normals);
+                                normals = normals.checked_add(8)?;
+                                normal
+                            } else {
+                                None
+                            },
                             color: if op == 2 {
                                 let value = rgb(colors);
                                 colors = colors.checked_add(4)?;
@@ -204,6 +214,23 @@ impl<'a> Geometry<'a> {
                         self.faces.push(Face {
                             corners: face,
                             opcode: op as u8,
+                            normal: if fighter && (24..=29).contains(&op) {
+                                triple(
+                                    b.get(..dword(b, 0)?)?,
+                                    normals.checked_add(usize::from(b[f + 4]) * 8)?,
+                                )
+                            } else {
+                                None
+                            },
+                            shades: if !fighter && matches!(op, 26 | 27 | 30 | 31) {
+                                std::array::from_fn(|j| {
+                                    colors
+                                        .checked_add(usize::from(b[f + 4 + j]) * 4)
+                                        .and_then(rgb)
+                                })
+                            } else {
+                                [None; 4]
+                            },
                             color: if (24..=31).contains(&op) {
                                 rgb(colors.checked_add(usize::from(b[f + 5]) * 4)?)
                             } else {
@@ -215,7 +242,8 @@ impl<'a> Geometry<'a> {
                     }
                 }
                 -7 => colors = colors.checked_add(arg)?,
-                3 | 6 => {}
+                3 => normals = normals.checked_add(arg)?,
+                6 => {}
                 _ => return None,
             }
         }

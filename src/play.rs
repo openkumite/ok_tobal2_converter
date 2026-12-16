@@ -36,7 +36,16 @@ pub fn extract(
 ) -> Result<()> {
     let rows = directory(exe)?;
     write("parts/actions.bin", &action_tables(exe)?)?;
-    for (id, kind) in [(4usize, 0), (14, 1), (20, 1), (616, 2), (618, 2), (632, 3)] {
+    for (id, kind) in [
+        (4usize, 0),
+        (14, 1),
+        (20, 1),
+        (616, 2),
+        (618, 2),
+        (632, 3),
+        (1089, 0),
+        (1093, 0),
+    ] {
         let row = &rows[id * 8..][..8];
         let sector = dword(row, 0).unwrap() as u32;
         let size = (dword(row, 4).unwrap() >> 8) as u32;
@@ -46,7 +55,10 @@ pub fn extract(
         );
         let data = fetch(sector, size)?;
         ensure!(data.len() == size as usize, "truncated resource {id}");
-        if kind == 3 {
+        if matches!(id, 1089 | 1093) {
+            crate::vram::Vram::default().hud(id, &data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        } else if kind == 3 {
             ensure!(
                 crate::geometry::Geometry::arena(&parts(&data)).is_some(),
                 "missing arena"
@@ -132,7 +144,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 16);
+        assert_eq!(files, 18);
         Ok(())
     }
 }
