@@ -1,0 +1,298 @@
+//! Third block in SLPM-86033 archive groups 2, 6 and 7. Offsets index
+//! individual clips. The last clip ends at the end of the block, possibly
+//! with one zero halfword of disc alignment. Do not treat the first clip's
+//! header as a sentinel offset.
+use anyhow::{Context, Result, ensure};
+
+fn word(bytes: &[u8], offset: usize) -> Result<usize> {
+    let raw = bytes
+        .get(offset..offset + 4)
+        .context("short motion directory")?;
+    Ok(u32::from_le_bytes(raw.try_into()?) as usize)
+}
+
+/// Borrow a bank without expanding all the poses or allocating per frame.
+pub struct Bank<'a> {
+    data: &'a [u8],
+    count: usize,
+}
+impl<'a> Bank<'a> {
+    pub fn read(data: &'a [u8]) -> Result<Self> {
+        let count = word(data, 0)?;
+        // Records 704–706 are four-byte, zero-count banks.
+        if count == 0 && data.len() == 4 {
+            return Ok(Self { data, count });
+        }
+        ensure!((1..=65535).contains(&count), "invalid motion count");
+        let first = 4 + 4 * count;
+        ensure!(
+            first <= data.len() && word(data, 4)? == first,
+            "wrong motion directory size"
+        );
+        let mut end = data.len();
+        for i in (0..count).rev() {
+            let start = word(data, 4 + 4 * i)?;
+            ensure!(
+                start.is_multiple_of(2) && start < end,
+                "motion {i} outside bank or out of order"
+            );
+            end = start;
+        }
+        Ok(Self { data, count })
+    }
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    pub fn clip(&self, index: usize) -> Result<Clip<'a>> {
+        ensure!(index < self.count, "motion index out of range");
+        let start = word(self.data, 4 + index * 4)?;
+        let last = index + 1 == self.count;
+        let end = if last {
+            self.data.len()
+        } else {
+            word(self.data, 8 + index * 4)?
+        };
+        Clip::read(&self.data[start..end], last).with_context(|| format!("motion {index}"))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Track<'a> {
+    /// Preserve the disc's three-bit channel mode. Modes 0..3 have implicit
+    /// values, 4 has a single value and 5..7 contain timed keys.
+    mode: u8,
+    times: &'a [u8],
+    values: &'a [u8],
+    end: u8,
+}
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Key {
+    pub tick: u8,
+    pub value: i16,
+    /// Only mode 7 stores a second signed coefficient at each key.
+    pub coefficient: Option<i16>,
+}
+impl Track<'_> {
+    pub fn mode(&self) -> u8 {
+        self.mode
+    }
+    pub fn key_count(&self) -> usize {
+        match self.mode {
+            0..=3 => 0,
+            4 => 1,
+            _ => self.times.len() + 2,
+        }
+    }
+    pub fn key(&self, index: usize) -> Option<Key> {
+        if index >= self.key_count() {
+            return None;
+        }
+        let tick = if index == 0 {
+            0
+        } else {
+            self.times.get(index - 1).copied().unwrap_or(self.end)
+        };
+        let width = if self.mode == 7 { 4 } else { 2 };
+        let at = index * width;
+        let signed = |i: usize| i16::from_le_bytes([self.values[i], self.values[i + 1]]);
+        Some(Key {
+            tick,
+            value: signed(at),
+            coefficient: (self.mode == 7).then(|| signed(at + 2)),
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Clip<'a> {
+    pub end_tick: u8,
+    pub flags: u8,
+    pub tracks: Vec<Track<'a>>,
+    /// Uninterpreted auxiliary words. Their ordering is part of the format.
+    pub extra: &'a [u8],
+}
+fn take<'a>(stream: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+    let (head, rest) = stream
+        .split_at_checked(n)
+        .context("truncated motion stream")?;
+    *stream = rest;
+    Ok(head)
+}
+impl<'a> Clip<'a> {
+    fn read(bytes: &'a [u8], last: bool) -> Result<Self> {
+        let &[end_tick, counts_end, lo, hi, flags, ..] = bytes else {
+            anyhow::bail!("short clip header")
+        };
+        ensure!(end_tick > 0, "zero length motion");
+        let values_start = u16::from_le_bytes([lo, hi]) as usize;
+        let counts_end = counts_end as usize;
+        // Only these layouts occur on the tested disc. Extra joints extend
+        // the packed stream, before the per-track key counts.
+        let descriptor_bytes = match flags & 31 {
+            0 => 24,
+            2 | 16 => 26,
+            17 => 27,
+            18 => 28,
+            _ => anyhow::bail!("unknown motion extension"),
+        };
+        let mut stream = bytes;
+        take(&mut stream, 5)?;
+        let modes = take(&mut stream, descriptor_bytes)?;
+        ensure!(
+            5 + descriptor_bytes <= counts_end
+                && counts_end <= values_start
+                && values_start.is_multiple_of(2),
+            "invalid motion streams"
+        );
+        let mut counts = take(&mut stream, counts_end - 5 - descriptor_bytes)?;
+        let mut times = take(&mut stream, values_start - counts_end)?;
+        let n = modes.len() * 8 / 3;
+        let mut tracks = Vec::with_capacity(n);
+        for i in 0..n {
+            let bit = i * 3;
+            let pair =
+                u16::from_le_bytes([modes[bit / 8], modes.get(bit / 8 + 1).copied().unwrap_or(0)]);
+            let mode = ((pair >> (bit % 8)) & 7) as u8;
+            let ticks = if mode >= 5 {
+                let count = take(&mut counts, 1)?[0];
+                take(&mut times, count as usize)?
+            } else {
+                &[][..]
+            };
+            ensure!(
+                ticks.first() != Some(&0)
+                    && ticks.last().is_none_or(|&t| t < end_tick)
+                    && ticks.windows(2).all(|w| w[0] < w[1]),
+                "nonmonotonic times in channel {i}"
+            );
+            let mut track = Track {
+                mode,
+                times: ticks,
+                values: &[],
+                end: end_tick,
+            };
+            let width = if mode == 7 { 4 } else { 2 };
+            track.values = take(&mut stream, width * track.key_count())?;
+            tracks.push(track);
+        }
+        ensure!(times.len() <= 1, "unused keyframe times");
+        let mut extra_words = ((flags >> 5) & 3).count_ones() as usize;
+        if flags & 0x80 != 0 {
+            extra_words += take(&mut counts, 1)?[0] as usize;
+        }
+        let extra = take(&mut stream, 2 * extra_words)?;
+        ensure!(
+            counts.is_empty() && (stream.is_empty() || (last && stream == [0, 0])),
+            "unconsumed motion data"
+        );
+        Ok(Self {
+            end_tick,
+            flags,
+            tracks,
+            extra,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn bank() -> Vec<u8> {
+        // One static channel followed by a two-word channel with an
+        // intermediate key. Intentional unaligned count and time sections.
+        let mut b = vec![1, 0, 0, 0, 8, 0, 0, 0, 10, 30, 32, 0, 0, 4 | (7 << 3)];
+        b.resize(8 + 29, 0);
+        b.extend([1, 4, 0]);
+        for word in [17i16, -25, 3, 71, 0, 109, -1] {
+            b.extend(word.to_le_bytes());
+        }
+        b
+    }
+    #[test]
+    fn unpack_constant_and_paired_keys() -> Result<()> {
+        let data = bank();
+        let group = Bank::read(&data)?;
+        assert_eq!(group.count(), 1);
+        assert!(group.clip(1).is_err());
+        let clip = group.clip(0)?;
+        assert_eq!(clip.end_tick, 10);
+        assert_eq!(clip.tracks.len(), 64);
+        assert_eq!(clip.tracks[0].key_count(), 1);
+        assert_eq!(
+            clip.tracks[0].key(0),
+            Some(Key {
+                tick: 0,
+                value: 17,
+                coefficient: None
+            })
+        );
+        let track = clip.tracks[1];
+        assert_eq!(
+            track.key(0),
+            Some(Key {
+                tick: 0,
+                value: -25,
+                coefficient: Some(3)
+            })
+        );
+        assert_eq!(
+            track.key(1),
+            Some(Key {
+                tick: 4,
+                value: 71,
+                coefficient: Some(0)
+            })
+        );
+        assert_eq!(
+            track.key(2),
+            Some(Key {
+                tick: 10,
+                value: 109,
+                coefficient: Some(-1)
+            })
+        );
+        assert_eq!(track.key(3), None);
+        assert!(clip.tracks[2].key(0).is_none());
+        Ok(())
+    }
+    #[test]
+    fn bad_directory_bad_time_and_truncation_are_errors() {
+        let data = bank();
+        let check = |b: &[u8]| Bank::read(b).and_then(|g| g.clip(0)).is_err();
+        for stop in 0..data.len() {
+            assert!(check(&data[..stop]), "{stop}");
+        }
+        for (index, x) in [
+            (0, 0),
+            (4, 12),
+            (12, 3),
+            (9, 28),
+            (10, 31),
+            (8 + 30, 0),
+            (8 + 30, 10),
+            (8 + 29, 200),
+        ] {
+            let mut broken = data.clone();
+            broken[index] = x;
+            assert!(check(&broken), "accepted byte {index} = {x}");
+        }
+    }
+    #[test]
+    fn empty_bank_has_no_directory_or_clips() -> Result<()> {
+        let bank = Bank::read(&[0; 4])?;
+        assert_eq!(bank.count(), 0);
+        assert!(bank.clip(0).is_err());
+        assert!(Bank::read(&[0; 8]).is_err());
+        Ok(())
+    }
+    #[test]
+    fn extended_layout_and_trailing_words() -> Result<()> {
+        let mut b = vec![1, 0, 0, 0, 8, 0, 0, 0, 20, 33, 34, 0, 0xb1];
+        b.resize(8 + 32, 0);
+        b.extend([1, 0, 0, 2, 3, 4]);
+        let clip = Bank::read(&b)?.clip(0)?;
+        assert_eq!(clip.tracks.len(), 72);
+        assert_eq!(clip.extra, [0, 2, 3, 4]);
+        Ok(())
+    }
+}

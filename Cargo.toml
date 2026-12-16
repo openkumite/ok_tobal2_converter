@@ -8,10 +8,15 @@ description = "Offline Tobal 2 disc extractor and HTML5 resource browser for Ope
 [[bin]]
 name = "okconv-tobal2"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+cli = ["dep:ok_converter_common", "dep:serde_json", "dep:image", "dep:encoding_rs"]
 
 [dependencies]
 anyhow = "1"
-ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", rev = "da0edae4bc5250e3b93704973f1104d3388a575a", default-features = false, features = ["disc", "psx"] }
-serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-encoding_rs = "0.8"
+ok_converter_common = { optional = true, git = "https://github.com/openkumite/ok_converter_common", rev = "da0edae4bc5250e3b93704973f1104d3388a575a", default-features = false, features = ["disc", "psx"] }
+serde_json = { version = "1", optional = true }
+image = { optional = true, version = "0.25", default-features = false, features = ["png", "jpeg"] }
+encoding_rs = { version = "0.8", optional = true }
