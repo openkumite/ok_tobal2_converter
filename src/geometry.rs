@@ -75,6 +75,30 @@ impl<'a> Geometry<'a> {
         mesh.batch(b, first, true)?;
         (!mesh.faces.is_empty()).then_some((rig, mesh))
     }
+    /// A Quest tile is a single object with a bounded collision stream
+    /// preceding its draw list. Index zero is normally the empty tile.
+    pub fn room(b: &'a [u8]) -> Option<Self> {
+        if dword(b, 0)? != 0x80000003 {
+            return None;
+        }
+        let mut mesh = Self::default();
+        let start = dword(b, 4)?;
+        if start != 0 {
+            let batch = b.get(start..)?;
+            let pc = if dword(batch, 16)? as i32 == -4 {
+                let bytes = dword(batch, 20)?;
+                if bytes < 8 {
+                    return None;
+                }
+                16usize.checked_add(bytes)?
+            } else {
+                16
+            };
+            mesh.batch(batch, pc, false)?;
+        }
+        Some(mesh)
+    }
+
     /// Main layers in block 1 and optional scenery in block 2. Unknown
     /// layer types are omitted. A malformed object is skipped as a unit.
     pub fn arena(parts: &[&'a [u8]]) -> Option<Self> {
@@ -151,6 +175,31 @@ impl<'a> Geometry<'a> {
             pc += 8;
             match op {
                 -3 => bone = arg,
+                // SLPM-86033 0x800254e8. The three fields in each
+                // tile vertex are signed Y12, X10 and Z10, in eighths
+                // of the horizontal and vertical motion coordinates.
+                -6 if !fighter => {
+                    let count = dword(commands, pc)?;
+                    pc += 4;
+                    for slot in slots.get_mut(arg..arg.checked_add(count)?)? {
+                        if stop - v < 4 || self.vertices.len() >= 100000 {
+                            return None;
+                        }
+                        let raw = dword(b, v)? as i32;
+                        v += 4;
+                        *slot = Some(self.vertices.len());
+                        self.vertices.push(Vertex {
+                            bone,
+                            position: [
+                                (raw << 10 >> 22) * 8,
+                                (raw << 20 >> 20) * 8,
+                                (raw >> 22) * 8,
+                            ],
+                            normal: None,
+                            color: None,
+                        });
+                    }
+                }
                 1 | 2 => {
                     let count = dword(commands, pc)?;
                     pc += if op == 1 { 4 } else { 8 };

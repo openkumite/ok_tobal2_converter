@@ -53,6 +53,7 @@ pub fn extract(
         (4usize, 0),
         (908, 2), // shared Quest actions in the 0x8e00 range
         (1108, 0),
+        (crate::quest::DIALOGUE, 0),
         (1089, 0),
         (1093, 0),
         (1097, 0),
@@ -61,6 +62,7 @@ pub fn extract(
     for (id, kind) in common
         .into_iter()
         .chain(actors)
+        .chain(crate::quest::RECORDS.map(|id| (id, 4)))
         .chain(crate::replay::BATTLE_ARENAS.map(|i| (i, 3)))
     {
         let row = &rows[id * 8..][..8];
@@ -72,7 +74,10 @@ pub fn extract(
         );
         let data = fetch(sector, size)?;
         ensure!(data.len() == size as usize, "truncated resource {id}");
-        if id == 1108 {
+        if kind == 4 || id == crate::quest::DIALOGUE {
+            crate::quest::check(id, &data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        } else if id == 1108 {
             for demo in crate::replay::read(&data)? {
                 ensure!(
                     crate::replay::BATTLE_ARENAS.contains(&demo.arena),
@@ -215,8 +220,8 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 437);
-        assert_eq!(files.len(), 1058);
+        assert_eq!(reads, 591);
+        assert_eq!(files.len(), 1212);
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
             assert_eq!(
