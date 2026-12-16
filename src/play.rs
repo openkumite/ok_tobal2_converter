@@ -51,15 +51,17 @@ pub fn extract(
     let common = [
         (4usize, 0),
         (908, 2), // shared Quest actions in the 0x8e00 range
-        (632, 3),
-        (635, 3),
-        (636, 3),
+        (1108, 0),
         (1089, 0),
         (1093, 0),
         (1097, 0),
         (1100, 0),
     ];
-    for (id, kind) in common.into_iter().chain(actors) {
+    for (id, kind) in common
+        .into_iter()
+        .chain(actors)
+        .chain(crate::replay::ARENAS.map(|i| (i, 3)))
+    {
         let row = &rows[id * 8..][..8];
         let sector = dword(row, 0).unwrap() as u32;
         let size = (dword(row, 4).unwrap() >> 8) as u32;
@@ -69,14 +71,32 @@ pub fn extract(
         );
         let data = fetch(sector, size)?;
         ensure!(data.len() == size as usize, "truncated resource {id}");
-        if matches!(id, 1089 | 1093 | 1097 | 1100) {
+        if id == 1108 {
+            for demo in crate::replay::read(&data)? {
+                demo.pads()?;
+            }
+            write(crate::replay::FILE, &data)?;
+        } else if matches!(id, 1089 | 1093 | 1097 | 1100) {
             crate::vram::Vram::default().hud(id, &data)?;
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if kind == 3 {
-            ensure!(
-                crate::geometry::Geometry::arena(&parts(&data)).is_some(),
-                "missing arena"
-            );
+            let blocks = parts(&data);
+            if id == 638 {
+                // This background uses two empty kind-3 object lists.
+                ensure!(
+                    blocks.len() == 4
+                        && blocks[1..3].iter().all(|b| b.len() == 8
+                            && dword(b, 0) == Some(0x80000003)
+                            && dword(b, 4) == Some(0))
+                        && crate::texture::scan(blocks[3]).next().is_some(),
+                    "bad texture-only background"
+                );
+            } else {
+                ensure!(
+                    crate::geometry::Geometry::arena(&blocks).is_some(),
+                    "missing arena {id}"
+                );
+            }
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else {
             let blocks = parts(&data);
@@ -175,7 +195,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(files, 1046);
+        assert_eq!(files, 1066);
         Ok(())
     }
 }
