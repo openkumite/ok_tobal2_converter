@@ -75,6 +75,24 @@ The gallery uses an orthographic camera and static geometry. Lighting, skies
 and animated effects still need game-specific playback. OBJ downloads contain
 geometry only.
 
+## Opening attacks
+
+Use `attacks::Attacks::read` on the unpacked first block of a fighter motion
+bank, such as `parts/0616_000.bin`. The block contains two sets of five
+ordinary attack rows, each with five opponent-relative variants. Repeated
+IDs are meaningful. The reader returns the action ID for a selected row.
+The caller still needs to recognize the input and determine the state.
+
+The local reference test checks 100 choices across banks 616 and 618
+against the action IDs selected by the PS1 routine in SLPM-86033
+English v1.01b. It feeds isolated attack inputs with no combo or special
+state, then resolves each returned ID to an action and motion clip.
+It excludes holds, special moves, follow-ups and contact resolution.
+
+```sh
+OK_TOBAL2_EXPORT=/path/to/export cargo test --locked --no-default-features --lib -- --include-ignored
+```
+
 ## Native motion reader
 
 The Rust library can read the motion data in existing exports. With default features disabled the reader builds for desktop, browser WebAssembly and Android without the disc reader, media tools or gallery. The CLI validates every clip during conversion and adds `motion.bank` and `motion.end_ticks` to the corresponding manifest items. End ticks are inclusive and start at zero. A header with a frame count of 62 ends at tick 61. Three entries on the tested disc (704–706) are empty banks.

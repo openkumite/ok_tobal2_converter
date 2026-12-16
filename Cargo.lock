@@ -574,6 +574,7 @@ dependencies = [
  "image",
  "ok_converter_common",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
