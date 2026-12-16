@@ -126,15 +126,16 @@ impl<'a> Clip<'a> {
         ensure!(end_tick > 0, "zero length motion");
         let values_start = u16::from_le_bytes([lo, hi]) as usize;
         let counts_end = counts_end as usize;
-        // Only these layouts occur on the tested disc. Extra joints extend
-        // the packed stream, before the per-track key counts.
-        let descriptor_bytes = match flags & 31 {
-            0 => 24,
-            2 | 16 => 26,
-            17 => 27,
-            18 => 28,
+        // SLPM-86033 reads 63 base components, optional triplets and
+        // optionally four more channels. The last descriptor byte contains
+        // padding, so counting complete groups of three bits overstates n.
+        let extra_triplets = match flags & 15 {
+            n @ 0..=2 => n as usize,
             _ => anyhow::bail!("unknown motion extension"),
         };
+        let extended = flags & 16 != 0;
+        let descriptor_bytes = 24 + extra_triplets + if extended { 2 } else { 0 };
+        let n = 63 + 3 * extra_triplets + if extended { 4 } else { 0 };
         let mut stream = bytes;
         take(&mut stream, 5)?;
         let modes = take(&mut stream, descriptor_bytes)?;
@@ -146,7 +147,6 @@ impl<'a> Clip<'a> {
         );
         let mut counts = take(&mut stream, counts_end - 5 - descriptor_bytes)?;
         let mut times = take(&mut stream, values_start - counts_end)?;
-        let n = modes.len() * 8 / 3;
         let mut tracks = Vec::with_capacity(n);
         for i in 0..n {
             let bit = i * 3;
@@ -202,6 +202,7 @@ mod tests {
         // intermediate key. Intentional unaligned count and time sections.
         let mut b = vec![1, 0, 0, 0, 8, 0, 0, 0, 10, 30, 32, 0, 0, 4 | (7 << 3)];
         b.resize(8 + 29, 0);
+        b[8 + 28] = 0xe0; // reserved bits, not a mode-7 channel
         b.extend([1, 4, 0]);
         for word in [17i16, -25, 3, 71, 0, 109, -1] {
             b.extend(word.to_le_bytes());
@@ -216,7 +217,7 @@ mod tests {
         assert!(group.clip(1).is_err());
         let clip = group.clip(0)?;
         assert_eq!(clip.end_tick, 10);
-        assert_eq!(clip.tracks.len(), 64);
+        assert_eq!(clip.tracks.len(), 63);
         assert_eq!(clip.tracks[0].key_count(), 1);
         assert_eq!(
             clip.tracks[0].key(0),
@@ -291,7 +292,7 @@ mod tests {
         b.resize(8 + 32, 0);
         b.extend([1, 0, 0, 2, 3, 4]);
         let clip = Bank::read(&b)?.clip(0)?;
-        assert_eq!(clip.tracks.len(), 72);
+        assert_eq!(clip.tracks.len(), 70);
         assert_eq!(clip.extra, [0, 2, 3, 4]);
         Ok(())
     }
