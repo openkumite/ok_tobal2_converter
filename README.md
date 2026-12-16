@@ -4,15 +4,17 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 
 ## OpenKumite match pack
 
-The portable Rust API `play::extract` reads the executable tables and six
+The portable Rust API `play::extract` reads the executable tables and eight
 ALLBIN records from a local SLPM-86033 disc. It writes Chuji, Epon, their
-move banks, shared motions and arena 632. The engine reads the same paths
+move banks, shared motions, arena 632 and two match interface records. The engine reads the same paths
 from a full gallery export. The compact pack omits the gallery, unrelated
 assets and executable code. No FFmpeg or desktop filesystem is required.
 
 The mesh reader exposes RGB values on smooth vertices and flat faces.
 Flat packets select a color from a shared group until the draw list advances
-the palette offset. Texture mapping is independent of these colors.
+the palette offset. Texture mapping is independent of these colors. The native match also uses
+actor normals, stage corner colors and the original texture page and palette
+coordinates. Reconvert an older compact pack to include the interface graphics.
 
 To check the pack against your own export, set `OK_TOBAL2_CUE` to the CUE
 path and `OK_TOBAL2_EXPORT` to the export directory, then run

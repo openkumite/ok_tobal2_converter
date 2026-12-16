@@ -8,3 +8,5 @@ pub mod motion;
 pub mod play;
 pub mod rle;
 pub mod texture;
+
+pub mod vram;
