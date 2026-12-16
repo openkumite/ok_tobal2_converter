@@ -60,7 +60,7 @@ pub fn extract(
     for (id, kind) in common
         .into_iter()
         .chain(actors)
-        .chain(crate::replay::ARENAS.map(|i| (i, 3)))
+        .chain(crate::replay::BATTLE_ARENAS.map(|i| (i, 3)))
     {
         let row = &rows[id * 8..][..8];
         let sector = dword(row, 0).unwrap() as u32;
@@ -73,6 +73,10 @@ pub fn extract(
         ensure!(data.len() == size as usize, "truncated resource {id}");
         if id == 1108 {
             for demo in crate::replay::read(&data)? {
+                ensure!(
+                    crate::replay::BATTLE_ARENAS.contains(&demo.arena),
+                    "unavailable demo stage"
+                );
                 demo.pads()?;
             }
             write(crate::replay::FILE, &data)?;
@@ -81,28 +85,18 @@ pub fn extract(
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if kind == 3 {
             let blocks = parts(&data);
-            if id == 638 {
-                // This background uses two empty kind-3 object lists.
-                ensure!(
-                    blocks.len() == 4
-                        && blocks[1..3].iter().all(|b| b.len() == 8
-                            && dword(b, 0) == Some(0x80000003)
-                            && dword(b, 4) == Some(0))
-                        && crate::texture::scan(blocks[3]).next().is_some(),
-                    "bad texture-only background"
-                );
-            } else {
-                ensure!(
-                    crate::geometry::Geometry::arena(&blocks).is_some(),
-                    "missing arena {id}"
-                );
-            }
+            ensure!(
+                crate::geometry::Geometry::arena(&blocks).is_some(),
+                "missing arena {id}"
+            );
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else {
             let blocks = parts(&data);
             ensure!(blocks.len() >= 3, "missing blocks in {id}");
             for (j, b) in blocks.iter().take(3).enumerate() {
-                if kind == 1 && j == 1 {
+                // Models use mesh and texture. Shared actions have no
+                // fighter command table, only a directory and tracks.
+                if (kind == 1 && j == 1) || (matches!(id, 4 | 908) && j == 0) {
                     continue;
                 }
                 let name = format!("parts/{id:04}_{j:03}.bin");
@@ -152,10 +146,15 @@ mod tests {
         let (l, n) = iso.find("SLPM_860.33").context("exe")?;
         let exe = iso.read_file(l, n)?;
         let (l, _) = iso.find("ALLBIN.BIN").context("archive")?;
-        let mut files = 0;
+        let mut files = std::collections::BTreeSet::new();
+        let mut reads = 0;
+        let mut demo_arenas = std::collections::BTreeSet::new();
         extract(
             &exe,
-            |sector, size| iso.read_file(l + sector, size),
+            |sector, size| {
+                reads += 1;
+                iso.read_file(l + sector, size)
+            },
             |key, data| {
                 if key == crate::roster::CATALOG_FILE {
                     let actors = crate::roster::parse(data)?;
@@ -191,11 +190,25 @@ mod tests {
                         );
                     }
                 }
-                files += 1;
+                if key == crate::replay::FILE {
+                    demo_arenas.extend(crate::replay::read(data)?.iter().map(|demo| demo.arena));
+                }
+                assert!(files.insert(key.to_owned()), "duplicate pack file {key}");
                 Ok(())
             },
         )?;
-        assert_eq!(files, 1066);
+        assert_eq!(reads, 437);
+        assert_eq!(files.len(), 1057);
+        assert_eq!(demo_arenas.len(), 15);
+        for id in crate::replay::ARENAS {
+            assert_eq!(
+                files.contains(&format!("raw/{id:04}.bin")),
+                demo_arenas.contains(&id)
+            );
+        }
+        for id in [4, 908] {
+            assert!(!files.contains(&format!("parts/{id:04}_000.bin")));
+        }
         Ok(())
     }
 }
