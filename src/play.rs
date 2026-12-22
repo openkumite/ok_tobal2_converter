@@ -27,6 +27,29 @@ pub fn action_tables(exe: &[u8]) -> Result<Vec<u8>> {
     Ok(table)
 }
 
+/// [`extract`] from the player's disc.
+#[cfg(feature = "disc")]
+pub fn from_disc(
+    disc: &ok_converter_common::disc::Disc,
+    write: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut iso = ok_converter_common::disc::Iso::open(disc.data()?)?;
+    let (start, size) = iso
+        .find("SLPM_860.33")
+        .context("Select a Tobal 2 SLPM-86033 disc")?;
+    ensure!(size <= 4 * 1024 * 1024, "Invalid Tobal 2 executable size");
+    let exe = iso.read_file(start, size)?;
+    let (base, len) = iso.find("ALLBIN.BIN").context("Missing ALLBIN.BIN")?;
+    let fetch = |sector: u32, n: u32| {
+        ensure!(
+            u64::from(sector) * 2048 + u64::from(n) <= u64::from(len),
+            "Tobal 2 record outside archive"
+        );
+        iso.read_file(base.checked_add(sector).context("bad sector")?, n)
+    };
+    extract(&exe, fetch, write)
+}
+
 /// Fetch takes an ALLBIN sector and byte count. Keep the same relative
 /// names as the desktop archive export so both layouts work unchanged.
 pub fn extract(
