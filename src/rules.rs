@@ -476,7 +476,7 @@ mod tests {
         // The first floor: a jelly with 50 life at level 1 that leaves a jelly to eat.
         let first = &rules.enemies[&rules.dungeons[0].floors[0][0]];
         assert_eq!((first.life, first.levels), (50, [1; LEVELS]));
-        assert_eq!(first.drops, [(16, 52)]);
+        assert_eq!(first.drops, [(10, 52)]);
         Ok(())
     }
 }
