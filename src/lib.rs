@@ -8,6 +8,7 @@ pub mod bodies;
 pub mod cpu;
 pub mod font;
 pub mod geometry;
+pub mod items;
 pub mod media;
 pub mod motion;
 pub mod play;

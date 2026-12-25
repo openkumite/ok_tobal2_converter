@@ -113,6 +113,17 @@ impl<'a> Geometry<'a> {
         Some(mesh)
     }
 
+    /// A thing of Quest. A second table of colors can take the place of its own.
+    pub fn thing(b: &'a [u8], colors: Option<usize>) -> Option<Self> {
+        let mut mesh = Self::default();
+        let pc = match dword(b, 16)? as i32 {
+            -4 => 16usize.checked_add(dword(b, 20)?)?,
+            _ => 16,
+        };
+        mesh.colored(b, pc, colors, false)?;
+        (!mesh.faces.is_empty()).then_some(mesh)
+    }
+
     /// Main layers in block 1 and optional scenery in block 2. Unknown
     /// layer types are omitted. A malformed object is skipped as a unit.
     pub fn arena(parts: &[&'a [u8]]) -> Option<Self> {
@@ -161,7 +172,16 @@ impl<'a> Geometry<'a> {
             }
         }
     }
-    fn batch(&mut self, b: &'a [u8], mut pc: usize, fighter: bool) -> Option<()> {
+    fn batch(&mut self, b: &'a [u8], pc: usize, fighter: bool) -> Option<()> {
+        self.colored(b, pc, None, fighter)
+    }
+    fn colored(
+        &mut self,
+        b: &'a [u8],
+        mut pc: usize,
+        table: Option<usize>,
+        fighter: bool,
+    ) -> Option<()> {
         let mut f = dword(b, 0)?;
         let mut v = dword(b, 4)?;
         let stop = dword(b, 8)?;
@@ -174,7 +194,7 @@ impl<'a> Geometry<'a> {
         // each position, including duplicated seams. Op 1 uses a palette
         // shared by several flat packets until op -7 advances its byte offset.
         let mut normals = stop;
-        let mut colors = end;
+        let mut colors = table.unwrap_or(end);
         let rgb = |offset: usize| -> Option<[u8; 3]> {
             b.get(offset..offset.checked_add(3)?)?.try_into().ok()
         };
