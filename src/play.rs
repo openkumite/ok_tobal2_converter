@@ -185,15 +185,16 @@ pub fn extract(
                 write(&crate::roster::stats_file(id), stats)?;
             }
             for (j, b) in blocks.iter().take(3).enumerate() {
-                // Models use mesh and texture. Shared actions have no
-                // fighter command table, only a directory and tracks.
-                if (kind == 1 && j == 1) || (matches!(id, 4 | 908) && j == 0) {
+                // Models are a mesh, a coarser one for the shadow, and a texture.
+                // Shared actions have no fighter command table, only a directory
+                // and tracks.
+                if matches!(id, 4 | 908) && j == 0 {
                     continue;
                 }
                 let name = format!("parts/{id:04}_{j:03}.bin");
                 if kind == 1 {
                     let decoded = crate::rle::decode(b)?;
-                    if j == 0 {
+                    if j < 2 {
                         ensure!(
                             crate::geometry::Geometry::fighter(&decoded).is_some(),
                             "invalid fighter {id}"
@@ -318,7 +319,7 @@ mod tests {
         assert_eq!(reads, 591 + 88);
         assert_eq!(
             files.len(),
-            1213 + 91 + 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1213 + 91 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
