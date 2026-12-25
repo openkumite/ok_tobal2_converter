@@ -87,16 +87,44 @@ impl Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enemy {
     pub life: u16,
+    /// How far it walks on the map in a tick. A tile is 4096 long.
+    pub speed: u8,
     pub levels: [u8; LEVELS],
     /// How often it leaves which item. 252 to 255 stand for a random number of capture stones, a random gem, a random
     /// amount of money and a random potion.
     pub drops: Vec<(u8, u8)>,
 }
+/// How an opponent behaves on a generated floor until its fight begins (0x8008c7f4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gait {
+    /// It waits for the hero to come into its room.
+    #[default]
+    Stands = 1,
+    /// Straight on, and anywhere from a wall.
+    Wanders = 5,
+    /// To the hero.
+    Chases = 6,
+    /// To the hero too, with another choice where two ways are as good.
+    Hunts = 7,
+    Flees = 13,
+}
+impl Gait {
+    fn of(line: u8) -> Option<Self> {
+        let all = [
+            Self::Stands,
+            Self::Wanders,
+            Self::Chases,
+            Self::Hunts,
+            Self::Flees,
+        ];
+        all.into_iter().find(|&gait| gait as u8 == line)
+    }
+}
 /// What stands in the middle of a cell of a generated floor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Thing {
     /// A slot of the roster.
-    Opponent(u8),
+    Opponent(u8, Gait),
     /// The way to the next generated floor.
     Shaft,
     /// The way to a floor of the map of the dungeon.
@@ -105,14 +133,16 @@ pub enum Thing {
 impl Thing {
     fn write(self) -> [u8; 2] {
         match self {
-            Self::Opponent(slot) => [1, slot],
+            Self::Opponent(slot, gait) => [gait as u8, slot],
             Self::Shaft => [3, 0],
             Self::Landing(floor) => [4, floor],
         }
     }
     fn read([kind, value]: [u8; 2]) -> Result<Self> {
+        if let Some(gait) = Gait::of(kind) {
+            return Ok(Self::Opponent(value, gait));
+        }
         Ok(match kind {
-            1 => Self::Opponent(value),
             3 => Self::Shaft,
             4 => Self::Landing(value),
             _ => anyhow::bail!("unknown thing on a Quest floor"),
@@ -144,7 +174,7 @@ impl Level {
     pub fn opponents(&self) -> impl Iterator<Item = u8> + '_ {
         let all = self.things.iter().chain(&self.later);
         all.filter_map(|thing| match thing {
-            Thing::Opponent(slot) => Some(*slot),
+            Thing::Opponent(slot, _) => Some(*slot),
             _ => None,
         })
     }
@@ -244,6 +274,7 @@ fn enemies(exe: &Exe) -> Result<BTreeMap<u8, Enemy>> {
             1 if open.is_none() => {
                 let blank = Enemy {
                     life: 128,
+                    speed: 128,
                     levels: [1; LEVELS],
                     drops: Vec::new(),
                 };
@@ -263,6 +294,7 @@ fn enemies(exe: &Exe) -> Result<BTreeMap<u8, Enemy>> {
                 };
                 match kind {
                     14 => enemy.life = value as u16,
+                    23 => enemy.speed = u8::try_from(value).context("bad Quest speed")?,
                     15 => enemy.drops.push((chance as u8, value as u8)),
                     17 => {
                         let level = value as u8;
@@ -292,9 +324,10 @@ fn level(exe: &Exe, mut from: usize) -> Result<Level> {
         from += 4;
         let value = line & 0xff_ffff;
         let thing = match line >> 24 {
-            // (5, 6, 7 and 13 are opponents too, who come by themselves)
-            1 | 5 | 6 | 7 | 13 => {
-                Thing::Opponent(slot(value & 0xffff).context("unknown Quest opponent")?)
+            kind @ (1 | 5 | 6 | 7 | 13) => {
+                let gait = Gait::of(kind as u8).unwrap_or_default();
+                let slot = slot(value & 0xffff).context("unknown Quest opponent")?;
+                Thing::Opponent(slot, gait)
             }
             3 => Thing::Shaft,
             4 => Thing::Landing(value as u8),
@@ -430,6 +463,7 @@ impl Rules {
         for (slot, enemy) in &self.enemies {
             out.push(*slot);
             out.extend(enemy.life.to_le_bytes());
+            out.push(enemy.speed);
             out.extend(enemy.levels);
             let drops: Vec<_> = enemy.drops.iter().flat_map(|&(n, id)| [n, id]).collect();
             put(&mut out, &drops)?;
@@ -482,6 +516,7 @@ impl Rules {
             let slot = r.byte()?;
             let enemy = Enemy {
                 life: r.half()?,
+                speed: r.byte()?,
                 levels: r.take(LEVELS)?.try_into()?,
                 drops: r
                     .list()?
@@ -529,10 +564,9 @@ impl Rules {
             "unknown Quest item"
         );
         ensure!(
-            rules
-                .enemies
-                .values()
-                .all(|e| e.life > 0 && e.drops.iter().all(|(_, id)| *id >= 252 || known(id)))
+            rules.enemies.values().all(|e| e.life > 0
+                && e.speed > 0
+                && e.drops.iter().all(|(_, id)| *id >= 252 || known(id)))
                 && rules
                     .dungeons
                     .iter()
@@ -595,6 +629,8 @@ mod tests {
         let floor = &rules.dungeons[0].floors[0];
         let first = &rules.enemies[&floor.opponents().next().unwrap()];
         assert_eq!((first.life, first.levels), (50, [1; LEVELS]));
+        assert_eq!(first.speed, 128);
+        assert!(rules.enemies.values().any(|e| e.speed == 64));
         assert_eq!(first.drops, [(10, 52)]);
         assert_eq!((floor.things[0], floor.wave), (Thing::Shaft, Wave::Never));
         // Every floor has one way on. In the ship it comes when all opponents are beaten.
@@ -610,6 +646,13 @@ mod tests {
                 assert_eq!(ways(&floor.things) + later, 1, "{i} {n}");
                 assert!(i != 2 || later == 1);
                 assert!(floor.things.len() < 16);
+                // Who is there from the start waits, who comes later walks.
+                let stands = |t: &Thing| match t {
+                    Thing::Opponent(_, gait) => Some(*gait == Gait::Stands),
+                    _ => None,
+                };
+                assert!(floor.things.iter().filter_map(stands).all(|s| s));
+                assert!(!floor.later.iter().filter_map(stands).any(|s| s));
                 if later == 1 {
                     assert_eq!(floor.wave, Wave::Cleared);
                     assert_eq!(usize::from(floor.more), floor.later.len());
