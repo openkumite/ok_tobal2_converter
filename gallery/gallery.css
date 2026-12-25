@@ -81,3 +81,8 @@ body:has(dialog[open]){overflow:hidden}
  #grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card b{font-size:14px}.card small{font-size:10px}
  .pager button{font-size:13px}
 }
+.player{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;padding:12px;background:#141a1fcc;font:12px/1.4 var(--mono)}
+.player button,.player select{border:1px solid #5a686f;border-radius:5px;background:#26313a;color:white;padding:6px 10px;font:inherit}
+.player select{max-width:150px}
+.player input{flex:1 1 90px;min-width:70px;padding:0}
+.player span{min-width:66px;text-align:center}

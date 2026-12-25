@@ -231,6 +231,15 @@ pub fn resources(
         }
         items.push(item);
     }
+    let motions = crate::glb::export(out, archive, exe, index)?;
+    for item in items.iter_mut().filter(|item| item["type"] == "Models") {
+        if let Some(motion) = item["id"]
+            .as_u64()
+            .and_then(|id| motions.get(&(id as usize)))
+        {
+            item["motion"] = motion.clone();
+        }
+    }
     for &(start, sectors) in &index.gaps {
         let path = format!("raw/gap_{start:05}.bin");
         let b = &archive[start * 2048..((start + sectors) * 2048).min(archive.len())];

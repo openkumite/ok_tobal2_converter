@@ -19,4 +19,5 @@ jobs:
       - run: cargo test --locked
       - run: cargo check --locked --lib --no-default-features --target wasm32-unknown-unknown --target aarch64-linux-android
       - run: node --check gallery/gallery.js
+      - run: node --check gallery/motion.js
       - run: cargo run --locked -- --help
