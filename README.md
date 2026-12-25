@@ -13,7 +13,7 @@ portrait atlases, the 15 battle environments and the original demo inputs.
 Quest uses 51 sets of texture, object and map records and the dialogue bank.
 The portable reader exposes each floor, tile placements, model geometry and
 English lines. The disc files stay on the player’s device.
-`parts/quest.bin` has the 117 items of Quest with prices and amounts, the life, levels and drops of its opponents,
+`parts/quest.bin` has the 117 items of Quest with prices and amounts, the life, levels, speed and drops of its opponents,
 and who is on each floor of the seven generated dungeons (`rules` in the library).
 The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 `parts/bodies.bin` has the spheres a body is hit on and strikes with, for 40 builds
