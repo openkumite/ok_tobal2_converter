@@ -17,6 +17,10 @@ const RGB: usize = 0x800d_6458;
 const PLUS: usize = 0x800d_64b4;
 const STOCK: usize = 0x800d_64d4;
 const ENEMIES: usize = 0x800d_9ac0;
+/// The doors of each map: a list of rows of eleven words, up to a negative one.
+const DOORS: usize = 0x800d_7758;
+const DOOR: usize = 44;
+const ROOMS: usize = 51;
 /// The lists of floors of the dungeons that are made anew for every visit, in the order of the story.
 const FLOORS: [usize; 7] = [
     0x800d_f2a4,
@@ -188,6 +192,22 @@ pub struct Dungeon {
     /// The generated floors, between the entrance and the last floor.
     pub floors: Vec<Level>,
 }
+/// A way from one map to another. Points are in the units of the tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Door {
+    pub room: u8,
+    /// Of the maps of this room.
+    pub floor: u8,
+    pub at: [i32; 2],
+    pub height: i32,
+    /// The edge of a map, and not a narrow door.
+    pub wide: bool,
+    pub to: u8,
+    pub to_floor: u8,
+    /// Where one comes out, and how high.
+    pub out: [i32; 2],
+    pub rise: i32,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
     items: Vec<Item>,
@@ -197,6 +217,7 @@ pub struct Rules {
     pub stock: Vec<u8>,
     pub enemies: BTreeMap<u8, Enemy>,
     pub dungeons: Vec<Dungeon>,
+    pub doors: Vec<Door>,
 }
 
 struct Exe<'a> {
@@ -383,6 +404,45 @@ fn dungeon(exe: &Exe, mut at: usize) -> Result<Dungeon> {
     anyhow::bail!("endless Quest floor list")
 }
 
+/// The doors that the original puts in its maps (0x8009cd08).
+fn doors(exe: &Exe) -> Result<Vec<Door>> {
+    let mut all = Vec::new();
+    for room in 0..ROOMS {
+        let mut at = exe.word(DOORS + room * 4)?;
+        if at == 0 {
+            continue;
+        }
+        for n in 0.. {
+            ensure!(n < 16, "endless list of Quest doors");
+            let row = exe.bytes(at, DOOR)?;
+            let word = |i: usize| i32::from_le_bytes([0, 1, 2, 3].map(|b| row[i * 4 + b]));
+            at += DOOR;
+            if word(0) < 0 {
+                break;
+            }
+            // (the original skips those of the third kind, and some lead nowhere)
+            let kind = word(0) >> 8;
+            if kind == 2 || [word(3), word(5)] == [0; 2] {
+                continue;
+            }
+            let point = |x: i32, z: i32| [x, z].map(|v| v.saturating_add(16 * crate::quest::TILE));
+            let byte = |n: i32| u8::try_from(n).context("bad Quest door");
+            all.push(Door {
+                room: room as u8,
+                floor: word(0) as u8,
+                at: point(word(7), word(9)),
+                height: word(8),
+                wide: kind == 1,
+                to: byte(word(1))?,
+                to_floor: byte(word(2))?,
+                out: point(word(3), word(5)),
+                rise: word(4),
+            });
+        }
+    }
+    Ok(all)
+}
+
 pub fn extract(exe: &[u8]) -> Result<Vec<u8>> {
     ensure!(exe.starts_with(b"PS-X EXE"), "expected SLPM-86033");
     let base = dword(exe, 0x18)
@@ -405,6 +465,7 @@ pub fn extract(exe: &[u8]) -> Result<Vec<u8>> {
             .iter()
             .map(|&at| dungeon(&exe, at))
             .collect::<Result<_>>()?,
+        doors: doors(&exe)?,
     };
     let data = rules.write()?;
     ensure!(Rules::read(&data)? == rules, "Quest rules do not read back");
@@ -488,6 +549,13 @@ impl Rules {
                 out.extend([wave, floor.more, floor.most]);
             }
         }
+        out.push(u8::try_from(self.doors.len()).context("too many Quest doors")?);
+        for d in &self.doors {
+            out.extend([d.room, d.floor, d.wide.into(), d.to, d.to_floor]);
+            for n in [d.at[0], d.height, d.at[1], d.out[0], d.rise, d.out[1]] {
+                out.extend(n.to_le_bytes());
+            }
+        }
         Ok(out)
     }
     pub fn read(data: &[u8]) -> Result<Self> {
@@ -553,6 +621,25 @@ impl Rules {
             }
             rules.dungeons.push(Dungeon { items, floors });
         }
+        for _ in 0..r.byte()? {
+            let [room, floor, wide, to, to_floor] = r.take(5)?.try_into()?;
+            let mut n = [0; 6];
+            for n in &mut n {
+                *n = i32::from_le_bytes(r.take(4)?.try_into()?);
+            }
+            let [x, height, z, out_x, rise, out_z] = n;
+            rules.doors.push(Door {
+                room,
+                floor,
+                at: [x, z],
+                height,
+                wide: wide != 0,
+                to,
+                to_floor,
+                out: [out_x, out_z],
+                rise,
+            });
+        }
         ensure!(r.0.is_empty(), "Quest rules are too long");
         ensure!(
             rules.items.len() == COUNT
@@ -560,6 +647,13 @@ impl Rules {
                 && !rules.plus.is_empty()
                 && rules.dungeons.len() == FLOORS.len(),
             "incomplete Quest rules"
+        );
+        ensure!(
+            rules
+                .doors
+                .iter()
+                .all(|d| usize::from(d.room.max(d.to)) < ROOMS),
+            "unknown Quest map"
         );
         let known = |id: &u8| rules.item(*id).is_some();
         ensure!(
@@ -664,6 +758,20 @@ mod tests {
                 }
             }
         }
+        // The shop has one door, to Tagaro, and Tagaro one to the shop.
+        let ways = |room, to| {
+            rules
+                .doors
+                .iter()
+                .filter(move |d| (d.room, d.to) == (room, to))
+        };
+        let [out, back] = [ways(11, 26), ways(26, 11)].map(|mut w| *w.next().unwrap());
+        assert_eq!(rules.doors.iter().filter(|d| d.room == 11).count(), 1);
+        assert!(!out.wide && out.height == 0 && back.height == 512);
+        let tile = |p: [i32; 2]| p.map(|v| (v + 2048) / 4096);
+        assert_eq!((tile(out.out), tile(back.out)), ([14, 7], [2, 1]));
+        assert!(ways(26, 29).all(|d| d.wide));
+        assert_eq!(ways(23, 20).map(|d| d.floor).collect::<Vec<_>>(), [3]);
         let pyramid = &rules.dungeons[1].floors[3];
         assert_eq!(
             (pyramid.wave, pyramid.more, pyramid.most),
