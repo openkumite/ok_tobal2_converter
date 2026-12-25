@@ -99,6 +99,11 @@ pub struct Enemy {
     /// How often it leaves which item. 252 to 255 stand for a random number of capture stones, a random gem, a random
     /// amount of money and a random potion.
     pub drops: Vec<(u8, u8)>,
+    /// What it wears in its five slots, with the same numbers for random ones. It leaves that too.
+    pub worn: Vec<u8>,
+}
+impl Enemy {
+    pub const SLOTS: usize = 5;
 }
 /// How an opponent behaves on a generated floor until its fight begins (0x8008c7f4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -301,6 +306,7 @@ fn enemies(exe: &Exe) -> Result<BTreeMap<u8, Enemy>> {
                     speed: 128,
                     levels: [1; LEVELS],
                     drops: Vec::new(),
+                    worn: Vec::new(),
                 };
                 open = Some((slot(value), blank));
             }
@@ -320,6 +326,7 @@ fn enemies(exe: &Exe) -> Result<BTreeMap<u8, Enemy>> {
                     14 => enemy.life = value as u16,
                     23 => enemy.speed = u8::try_from(value).context("bad Quest speed")?,
                     15 => enemy.drops.push((chance as u8, value as u8)),
+                    20 => enemy.worn.push(value as u8),
                     17 => {
                         let level = value as u8;
                         match value >> 8 {
@@ -531,6 +538,7 @@ impl Rules {
             out.extend(enemy.levels);
             let drops: Vec<_> = enemy.drops.iter().flat_map(|&(n, id)| [n, id]).collect();
             put(&mut out, &drops)?;
+            put(&mut out, &enemy.worn)?;
         }
         out.push(self.dungeons.len() as u8);
         for dungeon in &self.dungeons {
@@ -597,6 +605,7 @@ impl Rules {
                     .iter()
                     .map(|d| (d[0], d[1]))
                     .collect(),
+                worn: r.list()?.to_vec(),
             };
             rules.enemies.insert(slot, enemy);
         }
@@ -664,7 +673,12 @@ impl Rules {
         ensure!(
             rules.enemies.values().all(|e| e.life > 0
                 && e.speed > 0
-                && e.drops.iter().all(|(_, id)| *id >= 252 || known(id)))
+                && e.worn.len() <= Enemy::SLOTS
+                && e.drops
+                    .iter()
+                    .map(|(_, id)| id)
+                    .chain(&e.worn)
+                    .all(|id| *id >= 252 || known(id)))
                 && rules
                     .dungeons
                     .iter()
@@ -730,7 +744,14 @@ mod tests {
         assert_eq!((first.life, first.levels), (50, [1; LEVELS]));
         assert_eq!(first.speed, 128);
         assert!(rules.enemies.values().any(|e| e.speed == 64));
-        assert_eq!(first.drops, [(10, 52)]);
+        assert_eq!(
+            (&first.drops[..], &first.worn[..]),
+            (&[(10, 52)][..], &[][..])
+        );
+        // Who wears something has a random gem, and one has the gem that is full of life.
+        let worn: Vec<_> = rules.enemies.values().flat_map(|e| &e.worn).collect();
+        let count = |id| worn.iter().filter(|&&&n| n == id).count();
+        assert_eq!((worn.len(), count(253), count(40)), (22, 21, 1));
         assert_eq!((floor.things[0], floor.wave), (Thing::Shaft, Wave::Never));
         // Every floor has one way on. In the ship it comes when all opponents are beaten.
         for (i, dungeon) in rules.dungeons.iter().enumerate() {
