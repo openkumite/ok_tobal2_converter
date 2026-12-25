@@ -1,6 +1,6 @@
-use crate::{media, pack, rle};
+use crate::{pack, rle};
 use anyhow::{Context, Result, ensure};
-use ok_tobal2_converter::texture;
+use ok_tobal2_converter::{media, texture};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 fn wave(

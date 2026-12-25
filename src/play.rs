@@ -50,6 +50,40 @@ pub fn from_disc(
     extract(&exe, fetch, write)
 }
 
+/// The songs, which are by far the largest part. A disc image without its audio sectors has none: `Ok(false)`.
+#[cfg(feature = "disc")]
+pub fn songs_from_disc(
+    disc: &ok_converter_common::disc::Disc,
+    mut write: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<bool> {
+    use crate::{sound, xa};
+    const CHUNK: usize = 2048;
+    let mut iso = ok_converter_common::disc::Iso::open(disc.data()?)?;
+    let (start, size) = iso
+        .find("SLPM_860.33")
+        .context("Select a Tobal 2 SLPM-86033 disc")?;
+    let tables = sound::tables(&iso.read_file(start, size)?)?;
+    let tables = sound::Tables::read(&tables)?;
+    let mut any = false;
+    for id in sound::songs(&tables) {
+        let song = tables.song(id).context("missing song")?;
+        let name = format!("BGM00{}.XA", song.file + 1);
+        let (lba, bytes) = iso.find(&name).with_context(|| format!("Missing {name}"))?;
+        let end = song.end.min(bytes as usize / 2048);
+        let mut data = Vec::with_capacity(end / 8 * xa::SECTOR);
+        for from in (0..end).step_by(CHUNK) {
+            let raw = iso.raw(u64::from(lba) + from as u64, CHUNK.min(end - from) as u64)?;
+            let sectors = raw.as_chunks::<2352>().0.iter().skip(song.channel);
+            data.extend(sectors.step_by(8).filter_map(|s| xa::groups(s)).flatten());
+        }
+        if !data.is_empty() {
+            write(&sound::song_file(id), &data)?;
+            any = true;
+        }
+    }
+    Ok(any)
+}
+
 /// Fetch takes an ALLBIN sector and byte count. Keep the same relative
 /// names as the desktop archive export so both layouts work unchanged.
 pub fn extract(
@@ -62,6 +96,23 @@ pub fn extract(
         write(crate::quest::INTRO, text.as_bytes())?;
     }
     write("parts/actions.bin", &action_tables(exe)?)?;
+    write(crate::sound::FILE, &crate::sound::tables(exe)?)?;
+    for source in crate::sound::sources() {
+        let [header, body] = source.records().map(|id| -> Result<_> {
+            let row = &rows[id * 8..][..8];
+            let size = (dword(row, 4).unwrap() >> 8) as u32;
+            ensure!((1..=1024 * 1024).contains(&size), "unexpected sound {id}");
+            Ok((id, fetch(dword(row, 0).unwrap() as u32, size)?))
+        });
+        let (header, body) = (header?, body?);
+        crate::sound::Bank::read(&header.1, &body.1)
+            .with_context(|| format!("sound bank {}", header.0))?;
+        for (id, data) in [header, body] {
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        }
+    }
+    write(crate::font::FILE, &crate::font::extract(exe)?)?;
+    write(crate::bodies::FILE, &crate::bodies::extract(exe)?)?;
     write(crate::reaction::FILE, &crate::reaction::extract(exe)?)?;
     let catalog = crate::roster::catalog(exe)?;
     write(crate::roster::CATALOG_FILE, &catalog)?;
@@ -125,6 +176,11 @@ pub fn extract(
         } else {
             let blocks = parts(&data);
             ensure!(blocks.len() >= 3, "missing blocks in {id}");
+            if kind == 1 {
+                let stats = blocks.get(4).context("missing fighter stats")?;
+                crate::roster::Stats::read(stats).with_context(|| format!("fighter {id}"))?;
+                write(&crate::roster::stats_file(id), stats)?;
+            }
             for (j, b) in blocks.iter().take(3).enumerate() {
                 // Models use mesh and texture. Shared actions have no
                 // fighter command table, only a directory and tracks.
@@ -210,7 +266,14 @@ mod tests {
                     );
                 } else if key == crate::quest::INTRO {
                     assert_eq!(std::str::from_utf8(data)?.lines().count(), 23);
-                } else if key != "manifest.json" {
+                } else if ![
+                    "manifest.json",
+                    crate::sound::FILE,
+                    crate::font::FILE,
+                    crate::bodies::FILE,
+                ]
+                .contains(&key)
+                {
                     assert_eq!(std::fs::read(root.join(key))?.as_slice(), data, "{key}");
                 }
                 if crate::roster::STARTERS
@@ -248,10 +311,10 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 591);
+        assert_eq!(reads, 591 + 88);
         assert_eq!(
             files.len(),
-            1212 + usize::from(crate::quest::prologue(&exe).is_some())
+            1213 + 90 + 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {

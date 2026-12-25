@@ -2,8 +2,12 @@
 //! Disable default features to use just these readers without the desktop CLI.
 pub mod action;
 pub mod attacks;
+pub mod backdrop;
 pub mod blocks;
+pub mod bodies;
+pub mod font;
 pub mod geometry;
+pub mod media;
 pub mod motion;
 pub mod play;
 pub mod quest;
@@ -11,6 +15,8 @@ pub mod reaction;
 pub mod replay;
 pub mod rle;
 pub mod roster;
+pub mod sound;
 pub mod texture;
 
 pub mod vram;
+pub mod xa;

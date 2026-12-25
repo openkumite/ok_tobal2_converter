@@ -1,5 +1,5 @@
 //! VAB sample directories and SPU ADPCM.
-use crate::pack::word;
+use crate::blocks::word;
 /// Return ranges into the VB body. The first of the 256 size words is reserved.
 pub fn sample_ranges(vh: &[u8], len: usize) -> Option<Vec<std::ops::Range<usize>>> {
     if !vh.starts_with(b"pBAV") {
