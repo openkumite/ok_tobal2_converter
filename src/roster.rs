@@ -95,7 +95,7 @@ pub struct Character {
 /// What a fighter's model file says about its body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stats {
-    /// Of the bones and of every distance in its moves.
+    /// How high its pelvis is, of what its moves say.
     pub scale: f32,
     /// How it sounds when it is hit or lands: 0, 1 or 2, the last one for machines and the heaviest.
     pub build: u8,
@@ -107,16 +107,18 @@ pub fn stats_file(model: usize) -> String {
     format!("parts/{model:04}_004.bin")
 }
 impl Stats {
-    pub fn read(data: &[u8]) -> Result<Self> {
+    /// The stats block, and the model it belongs to.
+    pub fn read(data: &[u8], model: &[u8]) -> Result<Self> {
         ensure!(data.len() == 108, "wrong stats size");
         let half = |i| word(data, i).unwrap_or(0) as u16;
-        // (the first is zero for some creatures, whose moves are made to their own size)
-        let scale = match (half(8), half(12)) {
+        // (what the model says counts, and the stats of many creatures are of another one: 0x8002bffc)
+        let own = crate::geometry::height(model).unwrap_or(half(8).into());
+        let scale = match (own, half(12)) {
             (0, _) | (_, 0) => 1.,
-            (own, of) => f32::from(own) / f32::from(of),
+            (own, of) => own as f32 / f32::from(of),
         };
         ensure!(
-            (0.25..=4.).contains(&scale)
+            (0.1..=4.).contains(&scale)
                 && data[84] < 3
                 && usize::from(data[60]) < crate::bodies::BUILDS,
             "invalid stats"
@@ -239,12 +241,20 @@ fn stats_give_the_size_of_the_body() -> Result<()> {
         weight: 70,
         body: 0,
     };
-    assert_eq!(Stats::read(&data)?, of(1., 0));
+    assert_eq!(Stats::read(&data, &[])?, of(1., 0));
     data[8..10].copy_from_slice(&5888_u16.to_le_bytes());
     data[84] = 2;
-    assert_eq!(Stats::read(&data)?, of(0.5, 2));
+    assert_eq!(Stats::read(&data, &[])?, of(0.5, 2));
+    // The mesh starts at byte 8, and its records 24 bytes further.
+    let mut model = [0; 64];
+    model[4] = 8;
+    for (at, n) in [(32, 6), (36, 12), (44, 2), (48, 12), (52, 23552_u32)] {
+        model[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    assert_eq!(Stats::read(&data, &model)?, of(2., 2));
+    assert_eq!(Stats::read(&data, &model[..50])?, of(0.5, 2));
     data[84] = 3;
-    assert!(Stats::read(&data).is_err());
-    assert!(Stats::read(&data[1..]).is_err());
+    assert!(Stats::read(&data, &[]).is_err());
+    assert!(Stats::read(&data[1..], &[]).is_err());
     Ok(())
 }
