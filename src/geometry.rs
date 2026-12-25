@@ -124,6 +124,16 @@ impl<'a> Geometry<'a> {
         (!mesh.faces.is_empty()).then_some(mesh)
     }
 
+    /// What a fighter throws (record 1087), with the normal and the color of a fighter at each vertex.
+    pub fn tool(b: &'a [u8]) -> Option<Self> {
+        if dword(b, 0)? != 0x90000000 {
+            return None;
+        }
+        let mut mesh = Self::default();
+        mesh.batch(b.get(dword(b, 4)?..)?, 16, true)?;
+        (!mesh.faces.is_empty()).then_some(mesh)
+    }
+
     /// Main layers in block 1 and optional scenery in block 2. Unknown
     /// layer types are omitted. A malformed object is skipped as a unit.
     pub fn arena(parts: &[&'a [u8]]) -> Option<Self> {
@@ -264,8 +274,10 @@ impl<'a> Geometry<'a> {
                         });
                     }
                 }
-                13 | 19 | 24..=35 => {
+                10 | 11 | 13 | 19 | 24..=35 => {
                     let size = match op & !1 {
+                        // (only the corners)
+                        10 => 12 + 4 * (op as usize & 1),
                         12 => 24,
                         18 => 16,
                         24 => 8,
@@ -364,6 +376,56 @@ mod tests {
         }
         b[12] = 1;
         assert!(Geometry::arena(&[&[], &main, &b]).is_none());
+    }
+
+    #[test]
+    fn a_tool_has_smooth_sides_of_three_and_four_corners() {
+        // Vertices, normals, the corners of both kinds, and colors.
+        let words = [
+            152u32,
+            56,
+            88,
+            180,
+            -3i32 as u32,
+            1,
+            2,
+            0,
+            4,
+            4,
+            10,
+            1,
+            11,
+            1,
+        ];
+        let mut b: Vec<u8> = [0x90000000, 8]
+            .iter()
+            .chain(&words)
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        for i in 0..4 {
+            b.extend([i, 0, 2, 0, 3, 0, 0, 0]);
+        }
+        for i in 0..4 {
+            b.extend([0, i, 0, 0, 0, 0, 0, 0]);
+        }
+        b.resize(8 + 152, 0);
+        b.extend(
+            [0u32, 4, 8, 0, 4, 8, 12]
+                .iter()
+                .flat_map(|w| w.to_le_bytes()),
+        );
+        b.extend([218, 28, 10, 2].repeat(4));
+        let mesh = Geometry::tool(&b).unwrap();
+        assert_eq!(mesh.faces.len(), 2);
+        assert_eq!(mesh.faces[0].indices(), [0, 1, 2]);
+        assert_eq!(mesh.faces[1].indices(), [0, 1, 2, 3]);
+        assert_eq!(mesh.vertices[3].position, [3, 2, 3]);
+        assert_eq!(mesh.vertices[1].normal, Some([256, 0, 0]));
+        assert_eq!(mesh.vertices[2].color, Some([218, 28, 10]));
+        // (colors can be missing, as in a fighter)
+        for n in 0..8 + 180 {
+            assert!(Geometry::tool(&b[..n]).is_none());
+        }
     }
 
     #[test]
