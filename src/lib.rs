@@ -5,6 +5,7 @@ pub mod attacks;
 pub mod backdrop;
 pub mod blocks;
 pub mod bodies;
+pub mod cpu;
 pub mod font;
 pub mod geometry;
 pub mod media;
