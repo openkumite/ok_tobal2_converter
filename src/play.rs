@@ -142,6 +142,7 @@ pub fn extract(
         (1097, 0),
         (1100, 0),
         (crate::items::RECORD, 0),
+        (crate::shots::RECORD, 0),
     ];
     for (id, kind) in common
         .into_iter()
@@ -163,6 +164,9 @@ pub fn extract(
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if id == crate::items::RECORD {
             write(crate::items::FILE, &crate::items::extract(exe, &data)?)?;
+        } else if id == crate::shots::RECORD {
+            crate::shots::Shots::read(&data)?;
+            write(crate::shots::FILE, &data)?;
         } else if id == 1108 {
             for demo in crate::replay::read(&data)? {
                 ensure!(
@@ -333,10 +337,10 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 88);
+        assert_eq!(reads, 593 + 89);
         assert_eq!(
             files.len(),
-            1216 + 91 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1216 + 92 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
