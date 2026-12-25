@@ -124,23 +124,67 @@ impl<'a> Scene<'a> {
             floors,
         })
     }
-    /// Map numbers from 180 select the room's tile substitution table.
-    pub fn resolve(&self, id: u8) -> Option<usize> {
+    /// The mesh of a map number in the first (floors) or second (walls)
+    /// list. Numbers from 180 select a row of the room's tables
+    /// (0x8008b38c), which has the mesh at three levels of detail, the
+    /// coarsest first. The table of the walls follows that of the floors.
+    pub fn resolve(&self, layer: usize, id: u8, detail: usize) -> Option<usize> {
         if id < 180 {
-            return Some(id as usize);
+            return Some(id.into());
         }
-        Some(*self.header.get(128 + usize::from(id - 180))? as usize)
+        let row = usize::from(id - 180);
+        let floors = dword(self.header, 20)?;
+        let (first, rows) = match layer {
+            0 => (0, floors),
+            _ => (floors, dword(self.header, 24)?),
+        };
+        if row >= rows {
+            return None;
+        }
+        let at = first.checked_add(row)?.checked_mul(3)?.checked_add(128)?;
+        Some((*self.header.get(at.checked_add(detail.min(2))?)?).into())
+    }
+}
+
+/// One cell of a floor (0x80089134).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub x: usize,
+    pub y: usize,
+    pub floor: u8,
+    /// Walls at -z, -x, +z and +x, zero for none.
+    pub walls: [u8; 4],
+    /// Quarter turns of the floor mesh.
+    pub turn: u8,
+    /// Rooms count from two, corridors are one.
+    pub area: u8,
+}
+/// A point of a tile mesh after quarter turns about the middle of the tile
+/// (0x8008b3c8). A wall mesh stands at -z, so wall `i` is turned `i` times.
+pub fn turned([x, y, z]: [i32; 3], turns: u8) -> [i32; 3] {
+    match turns & 3 {
+        0 => [x, y, z],
+        1 => [z, y, -x],
+        2 => [-x, y, -z],
+        _ => [-z, y, x],
     }
 }
 impl Floor<'_> {
-    pub fn tiles(&self) -> impl Iterator<Item = (usize, usize, u8, u8)> + '_ {
+    pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         self.cells
             .as_chunks::<17>()
             .0
             .iter()
             .enumerate()
             .filter(|(_, c)| c[0] != 0)
-            .map(|(i, c)| (i % self.width, i / self.width, c[0], c[15]))
+            .map(|(i, c)| Tile {
+                x: i % self.width,
+                y: i / self.width,
+                floor: c[0],
+                walls: [c[1], c[2], c[3], c[4]],
+                turn: c[15] >> 6,
+                area: c[15] & 63,
+            })
     }
 }
 
@@ -214,11 +258,54 @@ mod tests {
         ] {
             scene[i..i + 4].copy_from_slice(&w.to_le_bytes());
         }
-        scene[280] = 5;
+        scene[280..285].copy_from_slice(&[5, 0, 180, 0, 7]);
+        scene[295] = 0x82;
         let s = Scene::read(&scene).unwrap();
-        assert_eq!(s.floors[0].tiles().next(), Some((0, 0, 5, 0)));
+        let tile = Tile {
+            x: 0,
+            y: 0,
+            floor: 5,
+            walls: [0, 180, 0, 7],
+            turn: 2,
+            area: 2,
+        };
+        assert_eq!(s.floors[0].tiles().collect::<Vec<_>>(), [tile]);
         scene[152] = 2;
         assert!(Scene::read(&scene).is_err());
+    }
+    #[test]
+    fn detail_tables() {
+        let mut header = vec![0; 128 + 9];
+        header[20] = 2;
+        header[24] = 1;
+        for (i, b) in header[128..].iter_mut().enumerate() {
+            *b = 10 + i as u8;
+        }
+        let s = Scene {
+            header: &header,
+            floors: Vec::new(),
+        };
+        assert_eq!(s.resolve(0, 9, 2), Some(9));
+        assert_eq!(s.resolve(0, 180, 0), Some(10));
+        assert_eq!(s.resolve(0, 181, 2), Some(15));
+        assert_eq!(s.resolve(0, 182, 0), None);
+        assert_eq!(s.resolve(1, 180, 1), Some(17));
+        assert_eq!(s.resolve(1, 181, 1), None);
+    }
+    #[test]
+    fn a_wall_turns_to_its_side() {
+        let middle = [0, 100, -2048];
+        let sides = [0, 1, 2, 3].map(|i| turned(middle, i));
+        assert_eq!(
+            sides,
+            [
+                [0, 100, -2048],
+                [-2048, 100, 0],
+                [0, 100, 2048],
+                [2048, 100, 0]
+            ]
+        );
+        assert_eq!(turned(turned([5, 6, 7], 1), 3), [5, 6, 7]);
     }
     #[test]
     fn invalid() {
@@ -235,7 +322,7 @@ mod tests {
     #[ignore = "needs OK_TOBAL2_EXPORT"]
     fn read_rooms() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var("OK_TOBAL2_EXPORT")?);
-        let mut count = [0usize; 4];
+        let mut count = [0usize; 5];
         for id in 0..COUNT {
             let [tex, geo, map] = records(id)
                 .unwrap()
@@ -254,19 +341,27 @@ mod tests {
                 count[1] += models.iter().map(|g| g.faces.len()).sum::<usize>();
                 if layer == 0 {
                     count[2] += room.floors.len();
-                    for floor in &room.floors {
-                        for (_, _, tile, _) in floor.tiles() {
+                }
+                for tile in room.floors.iter().flat_map(Floor::tiles) {
+                    let ids = if layer == 0 {
+                        vec![tile.floor]
+                    } else {
+                        tile.walls.into_iter().filter(|&w| w != 0).collect()
+                    };
+                    count[3 + layer] += ids.len();
+                    for id in ids {
+                        for detail in 0..3 {
                             ensure!(
-                                room.resolve(tile).is_some_and(|i| i < models.len()),
-                                "bad tile {id}/{tile}"
+                                room.resolve(layer, id, detail)
+                                    .is_some_and(|i| i < models.len()),
+                                "bad mesh {id}"
                             );
-                            count[3] += 1;
                         }
                     }
                 }
             }
         }
-        assert_eq!(count, [1313, 37764, 88, 3028]);
+        assert_eq!(count, [1313, 37764, 88, 3028, 1933]);
         Ok(())
     }
 }
