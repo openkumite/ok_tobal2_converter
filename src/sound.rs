@@ -1,0 +1,567 @@
+//! What the game plays and when: the tables of the SLPM-86033 executable and the sound banks of the archive.
+//!
+//! An effect names a bank, a program and a note. Move scripts, contacts, menus and the announcer all play effects by
+//! their number. A bank is a VAB: its header (VH) and its SPU ADPCM body (VB) are two records of the archive.
+use crate::{
+    blocks::{dword, word},
+    media,
+    replay::ARENAS,
+};
+use anyhow::{Context, Result, ensure};
+
+pub const FILE: &str = "sound/tables.bin";
+pub const EFFECTS: usize = 440;
+pub const EVENTS: usize = 27;
+pub const SONGS: usize = 24;
+const STRIKES: usize = 26;
+const VOICES: usize = 8;
+const VOICE_BANKS: usize = 48;
+const STEPS: usize = 127;
+const FIGHTERS: usize = crate::roster::PLAYABLE + 1;
+const LOW: usize = 128;
+const HIGH: usize = 63;
+
+// Address and size of every table, in the order they are stored.
+const TABLES: [(usize, usize); 11] = [
+    (0x800c_c138, EFFECTS * 6),
+    (0x800c_bfbc, EVENTS * 12),
+    (0x800c_99d4, STRIKES * 4),
+    (0x800c_aebc, VOICES * VOICE_BANKS * 2),
+    (0x800c_b1f0, STEPS * 16),
+    (0x800c_595f, LOW),
+    (0x800c_5990, HIGH),
+    (0x800d_fbe8, ARENAS.len() * 4),
+    (0x800d_fa68, SONGS * 16),
+    (0x800d_f9f0, 3 * 40),
+    (0x800d_3e74, FIGHTERS * 4),
+];
+const fn start(table: usize) -> usize {
+    let mut at = 0;
+    let mut i = 0;
+    while i < table {
+        at += TABLES[i].1;
+        i += 1;
+    }
+    at
+}
+const SIZE: usize = start(TABLES.len());
+
+/// The tables of the executable, in one block.
+pub fn tables(exe: &[u8]) -> Result<Vec<u8>> {
+    let base = dword(exe, 0x18)
+        .and_then(|n| n.checked_sub(2048))
+        .context("bad EXE load address")?;
+    let mut all = Vec::with_capacity(SIZE);
+    for (address, n) in TABLES {
+        let from = address.checked_sub(base).context("bad sound table base")?;
+        all.extend_from_slice(exe.get(from..from + n).context("short sound table")?);
+    }
+    let read = Tables::read(&all)?;
+    ensure!(
+        read.effect(30).is_some()
+            && read.song(0).is_some()
+            && (0..crate::roster::PLAYABLE).all(|slot| read.voice_of(slot).is_some()),
+        "unrecognized sound tables"
+    );
+    Ok(all)
+}
+
+/// Which bank an effect is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    /// Impacts, swings, steps, the menu and the announcer.
+    Common,
+    /// A fighter's own voice.
+    Voice(u8),
+}
+impl Source {
+    /// The records with its VH and VB.
+    pub fn records(self) -> [usize; 2] {
+        match self {
+            Self::Common => [1109, 1110],
+            // The voices of the monsters have their two records the other way round.
+            Self::Voice(n @ 0..=14) => [1177 + 2 * usize::from(n), 1178 + 2 * usize::from(n)],
+            Self::Voice(n) => [1178 + 2 * usize::from(n), 1177 + 2 * usize::from(n)],
+        }
+    }
+}
+/// Every bank an effect can name.
+pub fn sources() -> impl Iterator<Item = Source> {
+    std::iter::once(Source::Common).chain((0..43).map(Source::Voice))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effect {
+    pub source: Source,
+    pub program: u8,
+    pub note: u8,
+}
+/// Where a song is on the disc: every eighth sector of its file, until its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Song {
+    pub file: usize,
+    pub channel: usize,
+    /// In sectors of the file.
+    pub end: usize,
+}
+
+/// A sound of a move script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Effect(u16),
+    /// [`Tables::event`]
+    Event(u8),
+    /// [`Tables::voice`]
+    Voice(u8),
+}
+
+#[derive(Clone, Copy)]
+pub struct Tables<'a>(&'a [u8]);
+impl<'a> Tables<'a> {
+    pub fn read(data: &'a [u8]) -> Result<Self> {
+        ensure!(data.len() == SIZE, "wrong sound table size");
+        Ok(Self(data))
+    }
+    fn half(&self, table: usize, at: usize) -> i16 {
+        word(self.0, start(table) + at).map_or(-1, |v| v as i16)
+    }
+    fn int(&self, table: usize, at: usize) -> i32 {
+        dword(self.0, start(table) + at).map_or(-1, |v| v as i32)
+    }
+    /// None: this number is silent, or only an arena has it.
+    pub fn effect(&self, id: u16) -> Option<Effect> {
+        let at = usize::from(id);
+        (at < EFFECTS).then_some(())?;
+        let [bank, program, note] = [0, 2, 4].map(|i| self.half(0, 6 * at + i));
+        let source = match bank {
+            0 => Source::Common,
+            0x100..0x12b => Source::Voice(bank as u8),
+            _ => return None,
+        };
+        Some(Effect {
+            source,
+            program: u8::try_from(program).ok()?,
+            note: u8::try_from(note).ok()?,
+        })
+    }
+    /// The effect of a named event: 2 a landing, 4 to 20 the contacts. `build`: 2 for the heaviest creatures.
+    /// The footsteps are not among them ([`Tables::step`]).
+    pub fn event(&self, event: u8, build: usize) -> Option<u16> {
+        (usize::from(event) < EVENTS && build < 3).then_some(())?;
+        u16::try_from(self.half(1, 12 * usize::from(event) + 4 * build))
+            .ok()
+            .filter(|&id| usize::from(id) < EFFECTS)
+    }
+    /// The event of a contact. `kind` is what the strike's script says it is, `damage` what it takes.
+    pub fn contact(&self, kind: u8, damage: i32, guarded: bool) -> Option<u8> {
+        (usize::from(kind) < STRIKES).then_some(())?;
+        let weight = |first: i32| u8::from(damage >= first) + u8::from(damage >= first + 10);
+        Some(match self.int(2, 4 * usize::from(kind)) {
+            1 if guarded => 19,
+            2 if guarded => 20,
+            1 => 4 + weight(20),
+            2 => 7 + weight(30),
+            3 => 13 + weight(30),
+            4 => 16 + weight(30),
+            5 => 10 + weight(30),
+            _ => return None,
+        })
+    }
+    /// What a voice says at one of the eight cries that every move can call for.
+    pub fn voice(&self, cry: u8, voice: u8) -> Option<u16> {
+        let (cry, voice) = (usize::from(cry), usize::from(voice));
+        (cry < VOICES && voice < VOICE_BANKS).then_some(())?;
+        u16::try_from(self.half(3, 2 * (VOICE_BANKS * cry + voice))).ok()
+    }
+    /// Whose voice the fighter of a roster slot has: many creatures share one.
+    pub fn voice_of(&self, slot: usize) -> Option<u8> {
+        (slot < crate::roster::PLAYABLE).then_some(())?;
+        let record = self.half(10, 4 * crate::roster::disc_id(slot));
+        let voice = u8::try_from(record.checked_sub(1177)? / 2).ok()?;
+        (voice < 43).then_some(voice)
+    }
+    /// The two footsteps on the ground of an arena, which take turns.
+    pub fn step(&self, arena: usize, build: usize) -> [u16; 2] {
+        let place = ARENAS.iter().position(|&a| a == arena);
+        let row = (0..STEPS)
+            .find(|i| {
+                let [kind, at] = [0, 4].map(|k| self.int(4, 16 * i + k));
+                kind < 0 || (kind as usize == build && Some(at as usize) == place)
+            })
+            .unwrap_or(STEPS - 1);
+        [8, 12].map(|k| self.int(4, 16 * row + k) as u16)
+    }
+    /// The song of an arena. The places of the quest have none of their own.
+    pub fn arena_song(&self, arena: usize) -> Option<usize> {
+        let place = ARENAS.iter().position(|&a| a == arena)?;
+        usize::try_from(self.int(7, 4 * place))
+            .ok()
+            .filter(|&s| s < SONGS)
+    }
+    pub fn song(&self, song: usize) -> Option<Song> {
+        (song < SONGS).then_some(())?;
+        let [file, channel] =
+            [4, 8].map(|k| usize::try_from(self.int(8, 16 * song + k)).unwrap_or(9));
+        (file < 3 && channel < 8).then_some(())?;
+        let end = usize::try_from(self.int(9, 40 * file + 8 + 4 * channel)).ok()?;
+        Some(Song { file, channel, end })
+    }
+    /// The commands of a move's script, each with its operands.
+    pub fn lines<'b>(&'b self, mut script: &'b [u8]) -> impl Iterator<Item = &'b [u8]> + 'b {
+        std::iter::from_fn(move || {
+            let size = 4 * match usize::from(*script.first().filter(|&&op| op != 0)?) {
+                n if n < LOW => usize::from(self.0[start(5) + n]),
+                n if n < LOW + HIGH => usize::from(self.0[start(6) + n - LOW]),
+                _ => 0,
+            };
+            // (a script that is not one ends here)
+            let (line, rest) = script.split_at_checked(size).filter(|_| size >= 4)?;
+            script = rest;
+            Some(line)
+        })
+    }
+    /// The sounds of a move's script, each with its frame.
+    pub fn cues(&self, script: &[u8]) -> Vec<(u8, Cue)> {
+        self.lines(script)
+            .filter_map(|line| {
+                let value = word(line, 4).map_or(0, |v| v as u16);
+                let cue = match line[0] {
+                    0x80 | 0xbb => Cue::Effect(value),
+                    0x88 => Cue::Event(line[1]),
+                    0xbc if value >= 1000 => Cue::Voice((value - 1000) as u8),
+                    _ => return None,
+                };
+                Some((line[2], cue))
+            })
+            .collect()
+    }
+}
+
+/// The song of a fight against Chocobo, in any arena.
+pub const CHOCOBO: usize = 23;
+
+/// The songs of the battles, the menus (0), the quest (14) and the end (18).
+pub fn songs(tables: &Tables) -> Vec<usize> {
+    let mut songs: Vec<_> = crate::replay::BATTLE_ARENAS
+        .iter()
+        .filter_map(|&a| tables.arena_song(a))
+        .chain([0, 14, 18, CHOCOBO])
+        .collect();
+    songs.sort_unstable();
+    songs.dedup();
+    songs
+}
+pub fn song_file(song: usize) -> String {
+    format!("music/{song:02}.xa")
+}
+
+pub struct Bank<'a> {
+    header: &'a [u8],
+    body: &'a [u8],
+    samples: Vec<std::ops::Range<usize>>,
+}
+impl<'a> Bank<'a> {
+    pub fn read(header: &'a [u8], body: &'a [u8]) -> Result<Self> {
+        let samples = media::sample_ranges(header, body.len()).context("invalid VAB")?;
+        Ok(Self {
+            header,
+            body,
+            samples,
+        })
+    }
+    /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo.
+    pub fn play(&self, program: u8, note: u8, rate: u32) -> Vec<f32> {
+        let mut out = vec![];
+        let program = usize::from(program);
+        let Some(attributes) = self
+            .header
+            .get(32 + 16 * program..48 + 16 * program)
+            .filter(|_| program < 128)
+        else {
+            return out;
+        };
+        // (the tones of only the programs that have some are stored)
+        let used = |p: &usize| self.header[32 + 16 * p] != 0;
+        let block = 32 + 128 * 16 + 512 * (0..program).filter(used).count();
+        for i in 0..usize::from(attributes[0]).min(16) {
+            let Some(tone) = self.header.get(block + 32 * i..block + 32 * i + 32) else {
+                break;
+            };
+            if !(tone[6]..=tone[7]).contains(&note) {
+                continue;
+            }
+            let Some(range) = word(tone, 22)
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| self.samples.get(n))
+            else {
+                continue;
+            };
+            let pcm = media::spu(&self.body[range.clone()]);
+            let sixteenths = 16 * (i32::from(note) - i32::from(tone[4])) + i32::from(tone[5] >> 3);
+            let pitch = (sixteenths as f64 / 192. * std::f64::consts::LN_2).exp();
+            // (the SPU's own steps)
+            let pitch = (pitch * 4096.).round().min(16383.) / 4096.;
+            let volume = [self.header[24], attributes[1], tone[2]]
+                .iter()
+                .fold(1., |v, &x| v * f32::from(x) / 127.);
+            let mut sides = [volume; 2];
+            for pan in [tone[3], attributes[4]] {
+                if pan < 64 {
+                    sides[1] *= f32::from(pan) / 63.;
+                } else {
+                    sides[0] *= f32::from(127 - pan.min(127)) / 63.;
+                }
+            }
+            let sides = sides.map(|v| v * v / 32768.);
+            let mut envelope = Envelope::new(
+                word(tone, 16).unwrap_or(0) as u16,
+                word(tone, 18).unwrap_or(0) as u16,
+            );
+            let frames = (pcm.len() as f64 / pitch * f64::from(rate) / 44100.) as usize;
+            if out.len() < 2 * frames {
+                out.resize(2 * frames, 0.);
+            }
+            let (mut ticks, mut level) = (0, 0.);
+            for (frame, mix) in out
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+                .take(frames)
+            {
+                let clock = (frame as f64 * 44100. / f64::from(rate)) as usize;
+                while ticks <= clock {
+                    level = f32::from(envelope.tick()) / 32767.;
+                    ticks += 1;
+                }
+                let v = smooth(&pcm, frame as f64 * 44100. / f64::from(rate) * pitch) * level;
+                mix[0] += v * sides[0];
+                mix[1] += v * sides[1];
+            }
+        }
+        for v in &mut out {
+            *v = v.clamp(-1., 1.);
+        }
+        out
+    }
+}
+/// The SPU's four-point Gaussian interpolation, by the cubic B-spline that it follows closely.
+fn smooth(pcm: &[i16], at: f64) -> f32 {
+    let (i, t) = (at as isize, at.fract() as f32);
+    let p = |k: isize| {
+        usize::try_from(i + k)
+            .ok()
+            .and_then(|k| pcm.get(k))
+            .map_or(0., |&v| f32::from(v))
+    };
+    let u = 1. - t;
+    (p(-1) * u * u * u
+        + p(0) * (4. - 6. * t * t + 3. * t * t * t)
+        + p(1) * (4. - 6. * u * u + 3. * u * u * u)
+        + p(2) * t * t * t)
+        / 6.
+}
+
+/// The SPU's volume envelope, one step a sample at 44.1 kHz, until the key is let go.
+struct Envelope {
+    rates: [u16; 2],
+    phase: u8,
+    level: i32,
+    wait: u32,
+}
+impl Envelope {
+    fn new(low: u16, high: u16) -> Self {
+        Self {
+            rates: [low, high],
+            phase: 0,
+            level: 0,
+            wait: 0,
+        }
+    }
+    fn tick(&mut self) -> i16 {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return self.level as i16;
+        }
+        let [low, high] = self.rates.map(i32::from);
+        let sustain = ((low & 15) + 1) * 0x800;
+        let (shift, step, curved) = match self.phase {
+            0 => (low >> 10 & 31, 7 - (low >> 8 & 3), low & 0x8000 != 0),
+            1 => (low >> 4 & 15, -8, true),
+            _ if high & 0x4000 != 0 => (high >> 8 & 31, (high >> 6 & 3) - 8, high & 0x8000 != 0),
+            _ => (high >> 8 & 31, 7 - (high >> 6 & 3), high & 0x8000 != 0),
+        };
+        let mut cycles = 1u32 << (shift - 11).max(0);
+        let mut step = step << (11 - shift).max(0);
+        if curved && step > 0 && self.level > 0x6000 {
+            cycles *= 4;
+        } else if curved && step < 0 {
+            step = (step * self.level) >> 15;
+        }
+        self.wait = cycles - 1;
+        self.level = (self.level + step).clamp(0, 0x7fff);
+        if self.phase == 0 && self.level == 0x7fff {
+            self.phase = 1;
+        }
+        if self.phase == 1 && self.level <= sustain {
+            self.phase = 2;
+        }
+        self.level as i16
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blank() -> Vec<u8> {
+        vec![0; SIZE]
+    }
+    fn put(data: &mut [u8], table: usize, at: usize, value: &[u8]) {
+        let at = start(table) + at;
+        data[at..at + value.len()].copy_from_slice(value);
+    }
+
+    #[test]
+    fn scripts_give_their_sounds_and_broken_ones_end() -> Result<()> {
+        let mut data = blank();
+        put(&mut data, 5, 4, &[2]);
+        for (op, n) in [(0x80, 2), (0x88, 1), (0xbc, 2)] {
+            put(&mut data, 6, op - LOW, &[n]);
+        }
+        let tables = Tables::read(&data)?;
+        let mut script = vec![4, 1, 20, 5, 0, 0, 0, 0];
+        script.extend([0x80, 0, 9, 0xc0, 30, 0, 0, 0]);
+        script.extend([0x88, 21, 11, 0x40]);
+        script.extend([0xbc, 0, 12, 0xc0, 0xec, 3, 0, 0]);
+        let want = [
+            (9, Cue::Effect(30)),
+            (11, Cue::Event(21)),
+            (12, Cue::Voice(4)),
+        ];
+        assert_eq!(tables.cues(&script), want);
+        script.extend([0, 0, 0, 0, 0x80, 0, 9, 0xc0, 30, 0, 0, 0]);
+        assert_eq!(tables.cues(&script), want);
+        assert_eq!(tables.cues(&script[..18]), want[..1]);
+        assert!(tables.cues(&[0x81, 0, 0, 0]).is_empty());
+        assert!(tables.cues(&[0xff, 0, 0, 0]).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn contacts_go_by_kind_weight_and_guard() -> Result<()> {
+        let mut data = blank();
+        for (kind, sound) in [(1, 1), (5, 2), (13, 3)] {
+            put(&mut data, 2, 4 * kind, &[sound]);
+        }
+        let tables = Tables::read(&data)?;
+        assert_eq!(
+            [19, 20, 30].map(|d| tables.contact(1, d, false)),
+            [4, 5, 6].map(Some)
+        );
+        assert_eq!(
+            [29, 30, 40].map(|d| tables.contact(5, d, false)),
+            [7, 8, 9].map(Some)
+        );
+        assert_eq!(
+            [1, 5, 13].map(|k| tables.contact(k, 50, true)),
+            [19, 20, 15].map(Some)
+        );
+        assert_eq!(tables.contact(0, 50, false), None);
+        assert_eq!(tables.contact(200, 50, false), None);
+        Ok(())
+    }
+
+    #[test]
+    fn effects_name_their_banks() -> Result<()> {
+        let mut data = blank();
+        put(&mut data, 0, 6, &[0, 1, 0, 0, 60, 0]);
+        put(&mut data, 0, 12, &[15, 1, 1, 0, 61, 0]);
+        put(&mut data, 0, 18, &[0, 6, 0, 0, 60, 0]);
+        let tables = Tables::read(&data)?;
+        assert_eq!(
+            tables.effect(1).map(|e| e.source.records()),
+            Some([1177, 1178])
+        );
+        assert_eq!(
+            tables.effect(2).map(|e| e.source.records()),
+            Some([1208, 1207])
+        );
+        assert_eq!(tables.effect(3), None);
+        assert_eq!(tables.effect(EFFECTS as u16), None);
+        assert!(Tables::read(&data[1..]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_an_octave_up_is_half_as_long() -> Result<()> {
+        // One program with one tone, and one sample of three blocks.
+        let mut header = vec![0; 32 + 128 * 16 + 512 + 512];
+        header[..4].copy_from_slice(b"pBAV");
+        (header[18], header[22], header[24]) = (1, 1, 127);
+        header[32..37].copy_from_slice(&[1, 127, 0, 0, 64]);
+        let tone = 32 + 128 * 16;
+        header[tone..tone + 8].copy_from_slice(&[0, 0, 127, 64, 60, 0, 48, 72]);
+        header[tone + 16..tone + 24].copy_from_slice(&[0xff, 0x80, 0xd2, 0x5f, 0, 0, 1, 0]);
+        header[tone + 512 + 2] = 6;
+        let mut body = vec![0x11; 48];
+        for block in body.as_chunks_mut::<16>().0 {
+            (block[0], block[1]) = (0, 0);
+        }
+        body[33] = 1;
+        let bank = Bank::read(&header, &body)?;
+        assert_eq!(bank.play(0, 60, 44100).len(), 2 * 84);
+        let up = bank.play(0, 72, 44100);
+        assert_eq!(up.len(), 2 * 42);
+        assert!((up[40] - 4096. / 32768.).abs() < 0.01 && up[40] == up[41]);
+        assert!(bank.play(0, 73, 44100).is_empty());
+        assert!(bank.play(1, 60, 44100).is_empty());
+        assert!(bank.play(200, 60, 44100).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT and OK_TOBAL2_CUE"]
+    #[cfg(feature = "cli")]
+    fn every_effect_of_the_disc_can_be_heard() -> Result<()> {
+        use ok_converter_common::disc::{Disc, Iso};
+        let env = |name| {
+            std::env::var_os(name)
+                .map(std::path::PathBuf::from)
+                .context(name)
+        };
+        let root = env("OK_TOBAL2_EXPORT")?;
+        let disc = Disc::open_path(&env("OK_TOBAL2_CUE")?)?;
+        let mut iso = Iso::open(disc.data()?)?;
+        let (at, size) = iso.find("SLPM_860.33").context("exe")?;
+        let all = tables(&iso.read_file(at, size)?)?;
+        let tables = Tables::read(&all)?;
+        let mut files = std::collections::BTreeMap::new();
+        for source in sources() {
+            let read = |id| std::fs::read(root.join(format!("raw/{id:04}.bin")));
+            let [header, body] = source.records().map(read);
+            files.insert(source, (header?, body?));
+        }
+        let mut heard = 0;
+        for id in 0..EFFECTS as u16 {
+            let Some(e) = tables.effect(id) else { continue };
+            let (header, body) = &files[&e.source];
+            let pcm = Bank::read(header, body)?.play(e.program, e.note, 48_000);
+            let peak = pcm.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let clipped = pcm.iter().filter(|v| v.abs() >= 1.).count();
+            println!(
+                "{id} {e:?} {:.2}s peak {peak:.3} clipped {clipped}",
+                pcm.len() as f32 / 96e3
+            );
+            assert!(clipped * 100 <= pcm.len(), "effect {id}");
+            heard += usize::from(peak > 0.01);
+        }
+        println!("heard {heard}");
+        assert!(heard > 300);
+        for arena in crate::replay::BATTLE_ARENAS {
+            assert!(tables.arena_song(arena).is_some(), "arena {arena}");
+        }
+        assert_eq!(songs(&tables).len(), 17);
+        Ok(())
+    }
+}

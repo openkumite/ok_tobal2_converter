@@ -92,6 +92,44 @@ pub struct Character {
     pub models: [usize; 2],
     pub bank: u16,
 }
+/// What a fighter's model file says about its body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stats {
+    /// Of the bones and of every distance in its moves.
+    pub scale: f32,
+    /// How it sounds when it is hit or lands: 0, 1 or 2, the last one for machines and the heaviest.
+    pub build: u8,
+    pub weight: u16,
+    /// Which of the builds of [`crate::bodies`] it hits and is hit with.
+    pub body: u8,
+}
+pub fn stats_file(model: usize) -> String {
+    format!("parts/{model:04}_004.bin")
+}
+impl Stats {
+    pub fn read(data: &[u8]) -> Result<Self> {
+        ensure!(data.len() == 108, "wrong stats size");
+        let half = |i| word(data, i).unwrap_or(0) as u16;
+        // (the first is zero for some creatures, whose moves are made to their own size)
+        let scale = match (half(8), half(12)) {
+            (0, _) | (_, 0) => 1.,
+            (own, of) => f32::from(own) / f32::from(of),
+        };
+        ensure!(
+            (0.25..=4.).contains(&scale)
+                && data[84] < 3
+                && usize::from(data[60]) < crate::bodies::BUILDS,
+            "invalid stats"
+        );
+        Ok(Self {
+            scale,
+            build: data[84],
+            weight: half(24),
+            body: data[60],
+        })
+    }
+}
+
 /// Extract names and identifiers from the player's executable. Do not
 /// include executable code or file-system paths in the portable catalog.
 pub fn catalog(exe: &[u8]) -> Result<Vec<u8>> {
@@ -188,4 +226,25 @@ fn catalog_skips_the_reserved_character() {
     );
     assert!(parse(&[]).is_err());
     assert!(parse(&[0; PLAYABLE * 22]).is_err());
+}
+
+#[test]
+fn stats_give_the_size_of_the_body() -> Result<()> {
+    let mut data = [0; 108];
+    data[12..14].copy_from_slice(&11776_u16.to_le_bytes());
+    data[24] = 70;
+    let of = |scale, build| Stats {
+        scale,
+        build,
+        weight: 70,
+        body: 0,
+    };
+    assert_eq!(Stats::read(&data)?, of(1., 0));
+    data[8..10].copy_from_slice(&5888_u16.to_le_bytes());
+    data[84] = 2;
+    assert_eq!(Stats::read(&data)?, of(0.5, 2));
+    data[84] = 3;
+    assert!(Stats::read(&data).is_err());
+    assert!(Stats::read(&data[1..]).is_err());
+    Ok(())
 }
