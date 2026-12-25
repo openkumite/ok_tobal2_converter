@@ -248,6 +248,12 @@ impl<'a> Scene<'a> {
         let at = first.checked_add(row)?.checked_mul(3)?.checked_add(128)?;
         Some((*self.header.get(at.checked_add(detail.min(2))?)?).into())
     }
+    /// The meshes of a swinging door, near and far, in the list of the floors (0x80069c94).
+    pub fn door(&self) -> Option<[usize; 2]> {
+        let near = usize::from(*self.header.get(100)?);
+        let far = usize::from(*self.header.get(104)?);
+        (near != 0).then_some([near, if far == 0 { near } else { far }])
+    }
 }
 
 /// One cell of a floor (0x80089134).
@@ -288,6 +294,12 @@ pub enum Event {
         out: [i32; 2],
         rise: i32,
     },
+    /// A door that swings on its left edge (0x8008e8c4). `turn` counts 4096 to a round, from +x to +z.
+    Swing {
+        at: [i32; 2],
+        height: i32,
+        turn: i32,
+    },
     /// A flame, `size` wide, or a ring of sparks that go up, which has no size of its own. `sprite` counts on the sheet
     /// of the effects.
     Light {
@@ -310,7 +322,7 @@ impl Floor<'_> {
         let mut events = Vec::new();
         while words.next() == Some(1) {
             let kind = words.next();
-            let (mut at, mut value, mut height, mut sprite) = (None, 0, 0, 0);
+            let (mut at, mut value, mut height, mut sprite, mut turn) = (None, 0, 0, 0, 0);
             let (mut size, mut out, mut rise) = ([0; 2], [0; 2], 0);
             loop {
                 let Some(field) = words.next() else {
@@ -340,6 +352,7 @@ impl Floor<'_> {
                             [values[0], values[count - 1]].map(|v| v.saturating_add(16 * TILE)),
                         )
                     }
+                    5 => turn = values[0],
                     6 => value = values[0],
                     9 => size = [values[0], values[1]],
                     11 => {
@@ -363,6 +376,7 @@ impl Floor<'_> {
                     out,
                     rise,
                 }),
+                (Some(6), Some(at)) => events.push(Event::Swing { at, height, turn }),
                 // (0x8008f4b8 and 0x8008f618)
                 (Some(11), Some(at)) => events.push(Event::Light {
                     at,
@@ -442,6 +456,7 @@ mod tests {
         ];
         let mut words = opponent.to_vec();
         words.extend(door);
+        words.extend([1, 6, 2, -4096, 512, 2048, 5, 3072, 6, 0, 0]);
         words.extend([1, 11, 2, 4096, 1500, 0, 6, 307, 12, 58, 0]);
         words.extend([1, 12, 2, 0, 0, 4096, 6, 54, 0]);
         words.extend([0, 0x0224_0006]);
@@ -457,6 +472,11 @@ mod tests {
                 to: 20,
                 out: [16 * TILE; 2],
                 rise: 0,
+            },
+            Event::Swing {
+                at: [15 * TILE, 16 * TILE + 2048],
+                height: 512,
+                turn: 3072,
             },
             Event::Light {
                 at: [17 * TILE, 16 * TILE],
@@ -541,6 +561,7 @@ mod tests {
         let mut header = vec![0; 128 + 9];
         header[20] = 2;
         header[24] = 1;
+        header[100] = 1;
         for (i, b) in header[128..].iter_mut().enumerate() {
             *b = 10 + i as u8;
         }
@@ -554,6 +575,7 @@ mod tests {
         assert_eq!(s.resolve(0, 182, 0), None);
         assert_eq!(s.resolve(1, 180, 1), Some(17));
         assert_eq!(s.resolve(1, 181, 1), None);
+        assert_eq!(s.door(), Some([1, 1]));
     }
     #[test]
     fn solids_in_front_of_a_mesh() {
