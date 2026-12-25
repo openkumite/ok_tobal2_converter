@@ -282,8 +282,12 @@ pub fn turned([x, y, z]: [i32; 3], turns: u8) -> [i32; 3] {
 /// What a map has on a floor of its own. Points are in the units of the tiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// `slot` is none for those who are not in Quest's list of monsters.
-    Opponent { slot: Option<u8>, at: [i32; 2] },
+    /// `slot` is none for those who are not in Quest's list of monsters. The rules of the map know it by `number`.
+    Opponent {
+        slot: Option<u8>,
+        at: [i32; 2],
+        number: u8,
+    },
     /// A passage to another map, or to elsewhere on this one if `to` is 0.
     Door {
         at: [i32; 2],
@@ -309,36 +313,74 @@ pub enum Event {
         sprite: u8,
     },
 }
+/// What a map does in each tick, for its opponents and gates (0x800911c0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// While the opponent lives, the area closes around the hero, and their fight begins.
+    Fight { opponent: u8, area: u8 },
+    /// The gate is shut while the area is closed.
+    WithArea { gate: u8, area: u8 },
+    /// The gate is shut while the opponent lives.
+    WithOpponent { gate: u8, opponent: u8 },
+}
 impl Floor<'_> {
     /// The list of commands behind the tiles. Each begins with 1 and its kind; fields with a number of values follow up
     /// to a zero.
     pub fn events(&self) -> Vec<Event> {
-        let mut words = self
-            .events
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| i32::from_le_bytes(*b));
+        self.commands().0
+    }
+    /// The rules behind the commands: an operation, and what it is about. Then two things that it asks for.
+    pub fn rules(&self) -> Vec<Rule> {
+        let all = self.commands().1.as_flattened().as_chunks::<8>().0;
+        let rule = |r: &[u8; 8]| match *r {
+            // (both, and the first of them alone)
+            [6, _, 0x24, area, 3, opponent, 4, there] if there == area => {
+                Some(Rule::Fight { opponent, area })
+            }
+            [9, _, 0x22, gate, 0x24, area, 0, 0] => Some(Rule::WithArea { gate, area }),
+            [9, _, 0x22, gate, 3, opponent, 0, 0] => Some(Rule::WithOpponent { gate, opponent }),
+            _ => None,
+        };
+        all.iter()
+            .take_while(|r| r[0] != 0)
+            .filter_map(rule)
+            .collect()
+    }
+    /// The side of a tile where a gate hangs, counted like its walls.
+    pub fn gate(&self, number: u8) -> Option<([usize; 2], u8)> {
+        let cells = self.cells.as_chunks::<17>().0.iter().enumerate();
+        cells
+            .filter(|(_, c)| c[0] != 0 && number != 0)
+            .find_map(|(i, c)| {
+                let side = c[6..10].iter().position(|&n| n == number)?;
+                Some(([i % self.width, i / self.width], side as u8))
+            })
+    }
+    /// The events, and what comes after them.
+    fn commands(&self) -> (Vec<Event>, &[[u8; 4]]) {
+        let mut left = self.events.as_chunks::<4>().0.iter();
         let mut events = Vec::new();
+        let mut words = left.by_ref().map(|b| i32::from_le_bytes(*b));
         while words.next() == Some(1) {
             let kind = words.next();
             let (mut at, mut value, mut height, mut sprite, mut turn) = (None, 0, 0, 0, 0);
+            let mut number = 0;
             let (mut size, mut out, mut rise) = ([0; 2], [0; 2], 0);
             loop {
                 let Some(field) = words.next() else {
-                    return events;
+                    return (events, &[]);
                 };
                 let count = match field {
                     0 => break,
                     2 | 11 => 3,
                     3 | 9 => 2,
                     4..=7 | 12 => 1,
-                    _ => return events,
+                    _ => return (events, &[]),
                 };
                 let mut values = [0; 3];
                 for value in &mut values[..count] {
                     let Some(word) = words.next() else {
-                        return events;
+                        return (events, &[]);
                     };
                     *value = word;
                 }
@@ -352,6 +394,7 @@ impl Floor<'_> {
                             [values[0], values[count - 1]].map(|v| v.saturating_add(16 * TILE)),
                         )
                     }
+                    4 => number = values[0] as u8,
                     5 => turn = values[0],
                     6 => value = values[0],
                     9 => size = [values[0], values[1]],
@@ -367,6 +410,7 @@ impl Floor<'_> {
                 (Some(1), Some(at)) => events.push(Event::Opponent {
                     slot: crate::rules::slot((value & 0xffff) as usize),
                     at,
+                    number,
                 }),
                 (Some(8), Some(at)) => events.push(Event::Door {
                     at,
@@ -393,7 +437,7 @@ impl Floor<'_> {
                 _ => {}
             }
         }
-        events
+        (events, left.as_slice())
     }
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         self.cells
@@ -438,6 +482,54 @@ pub fn message(data: &[u8], group: usize, index: usize) -> Option<String> {
 mod tests {
     use super::*;
     #[test]
+    fn rules_of_a_map() {
+        let opponent = [
+            1i32, 1, 3, -61440, -45056, 6, 0x200_006e, 4, 5, 0, // and no more
+            0,
+        ];
+        // (as on the first floor of Practice)
+        let rules: [u32; 11] = [
+            0x0224_0006,
+            0x0204_0503,
+            0x0523_0006,
+            0x0224_0503,
+            0x0422_0009,
+            0x0000_0224,
+            0x0322_0009,
+            0x0000_0503,
+            0,
+            0x0922_0009,
+            0x0000_0503,
+        ];
+        let mut events: Vec<u8> = opponent.iter().flat_map(|w| w.to_le_bytes()).collect();
+        events.extend(rules.iter().flat_map(|w| w.to_le_bytes()));
+        let mut cells = [0; 34];
+        (cells[17], cells[17 + 8]) = (1, 4);
+        let mut floor = Floor {
+            width: 1,
+            height: 2,
+            entry: [0; 2],
+            cells: &cells,
+            events: &events,
+        };
+        let expected = [
+            Rule::Fight {
+                opponent: 5,
+                area: 2,
+            },
+            Rule::WithArea { gate: 4, area: 2 },
+            Rule::WithOpponent {
+                gate: 3,
+                opponent: 5,
+            },
+        ];
+        assert_eq!(floor.rules(), expected);
+        assert_eq!(floor.gate(4), Some(([0, 1], 2)));
+        assert_eq!((floor.gate(3), floor.gate(0)), (None, None));
+        floor.events = &events[..20];
+        assert_eq!(floor.rules(), []);
+    }
+    #[test]
     fn events_of_a_map() {
         let floor = |words: &[i32]| -> Vec<Event> {
             let events: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -464,6 +556,7 @@ mod tests {
             Event::Opponent {
                 slot: Some(21),
                 at: [TILE, 5 * TILE],
+                number: 3,
             },
             Event::Door {
                 at: [59392, 9 * TILE],
