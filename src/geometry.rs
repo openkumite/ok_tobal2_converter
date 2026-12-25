@@ -40,7 +40,9 @@ pub struct Geometry<'a> {
     pub faces: Vec<Face<'a>>,
 }
 
-pub type Dimensions = [[i32; 3]; 20];
+/// Where each joint is from the one before it: the limbs, then (20..25) a tail, (26, 27) paws, (28, 29) a second
+/// neck and a jaw, and (36, 37) the eyes. Joints a body has not are far away.
+pub type Dimensions = [[i32; 3]; 38];
 
 fn triple(b: &[u8], at: usize) -> Option<[i32; 3]> {
     let h = |off| word(b, off).map(|n| n as i16 as i32);
@@ -55,7 +57,7 @@ fn dimensions(b: &[u8]) -> Option<Dimensions> {
     if dword(b, p)? != 1 || dword(b, p.checked_add(4)?)? != 312 {
         return None;
     }
-    let mut offsets = [[0; 3]; 20];
+    let mut offsets = [[0; 3]; 38];
     for (i, row) in offsets.iter_mut().enumerate() {
         *row = triple(b, p + 8 + i * 8)?;
     }

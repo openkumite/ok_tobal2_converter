@@ -1,6 +1,9 @@
 //! Neutral poses and axis conversion for the offline gallery only.
 use anyhow::Result;
-use ok_tobal2_converter::{geometry::Geometry, texture};
+use ok_tobal2_converter::{
+    geometry::{Dimensions, Geometry},
+    texture,
+};
 type Material = (String, Vec<[u16; 2]>);
 use std::{fmt::Write, fs, path::Path};
 
@@ -9,7 +12,7 @@ pub struct Mesh {
     faces: Vec<Vec<usize>>,
     materials: Vec<Option<Material>>,
 }
-struct Rig([[i32; 3]; 20]);
+struct Rig(Dimensions);
 impl Rig {
     // Approximate neutral stance. Local X follows the long axis of a
     // limb. Ignore extra animated attachments' offsets in the preview.
