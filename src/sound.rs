@@ -264,20 +264,23 @@ pub fn boasts(slot: usize) -> Option<[usize; 4]> {
     let first = *FIRST.get(crate::roster::disc_id(slot))?;
     (first > 0).then(|| std::array::from_fn(|i| first + i))
 }
-/// One of them: how many samples a second has, and those of its only side.
-pub fn boast(data: &[u8]) -> Result<(u32, Vec<i16>)> {
+/// One of them as the SPU plays it, the same on both sides.
+pub fn boast(data: &[u8], rate: u32) -> Result<Vec<f32>> {
     ensure!(data.starts_with(b"VAGp"), "a voice without a header");
     let number = |at: usize| {
         data.get(at..at + 4)
             .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
             .context("short voice")
     };
-    let (size, rate) = (number(12)? as usize, number(16)?);
-    ensure!((4_000..=48_000).contains(&rate), "unexpected voice rate");
+    let (size, own) = (number(12)? as usize, number(16)?);
+    ensure!((4_000..=48_000).contains(&own), "unexpected voice rate");
     let end = size.saturating_add(48).min(data.len());
     let pcm = media::spu(data.get(48..end).context("short voice")?);
     ensure!(!pcm.is_empty(), "an empty voice");
-    Ok((rate, pcm))
+    let step = f64::from(own) / f64::from(rate);
+    Ok((0..(pcm.len() as f64 / step) as usize)
+        .flat_map(|i| [(smooth(&pcm, i as f64 * step) / 32768.).clamp(-1., 1.); 2])
+        .collect())
 }
 
 pub struct Bank<'a> {
@@ -448,12 +451,10 @@ mod tests {
         data[12..16].copy_from_slice(&32_u32.to_be_bytes());
         data[16..20].copy_from_slice(&16_000_u32.to_be_bytes());
         data[50] = 0x21;
-        let (rate, pcm) = boast(&data)?;
-        assert_eq!(
-            (rate, pcm.len(), &pcm[..3]),
-            (16_000, 56, &[4096, 8192, 0][..])
-        );
-        assert!(boast(&data[..40]).is_err() && boast(&data[1..]).is_err());
+        let pcm = boast(&data, 48_000)?;
+        assert_eq!(pcm.len(), 2 * 3 * 56);
+        assert!(pcm[4..8].iter().all(|v| (0.05..0.25).contains(v)));
+        assert!(boast(&data[..40], 48_000).is_err() && boast(&data[1..], 48_000).is_err());
         Ok(())
     }
     fn blank() -> Vec<u8> {

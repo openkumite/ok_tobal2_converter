@@ -103,6 +103,19 @@ pub struct Stats {
     /// Which of the builds of [`crate::bodies`] it hits and is hit with.
     pub body: u8,
 }
+/// The record of how a fighter stands who has won a match, actions of its own from 0x9000 on (0x800d3a98 of
+/// SLPM-86033). The last two bosses have these in their banks, and all creatures share [`crate::play::POSES`].
+pub const fn victory(slot: usize) -> Option<usize> {
+    const RECORDS: [usize; 13] = [
+        909, 910, 912, 911, 913, 914, 915, 918, 916, 917, 919, 920, 921,
+    ];
+    let id = disc_id(slot);
+    if id < RECORDS.len() {
+        Some(RECORDS[id])
+    } else {
+        None
+    }
+}
 /// A mesh of the same body with more faces, for when the camera is near: the ten and three of the bosses have one.
 pub const fn finer(model: usize) -> Option<usize> {
     match model {
@@ -232,6 +245,22 @@ fn a_finer_mesh_follows_that_of_a_fighter() {
     assert_eq!(
         [12, 14, 55, 67, 91, 102, 166].map(finer),
         [None, None, None, None, Some(92), None, None]
+    );
+}
+
+#[test]
+fn fighters_win_in_their_own_way() {
+    assert_eq!(
+        [0, 1, 2, 3, 12, 13, 15].map(victory),
+        [
+            Some(909),
+            Some(910),
+            Some(911),
+            Some(912),
+            Some(921),
+            None,
+            None
+        ]
     );
 }
 

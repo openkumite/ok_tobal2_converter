@@ -5,7 +5,7 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 ## OpenKumite match pack
 
 The portable Rust API `play::extract` reads your local
-SLPM-86033 disc and writes 1,884 files, plus the opening speech in
+SLPM-86033 disc and writes 1,910 files, plus the opening speech in
 `parts/prologue.txt` when detected on the English v1.01b disc. The catalog in `parts/roster.bin`
 maps the roster to the disc's names, 215 battle meshes and 200 move banks.
 The pack also includes the common and Quest action banks, the HUD, title and
@@ -22,7 +22,8 @@ and 70 kinds of strikes. `parts/fonts.bin` has the letters of the game's own mes
 `sound/tables.bin` says which effect, voice or step belongs to which command of a move
 and which song to which arena. The sound banks are next to it.
 For the scene after a match there are the finer meshes of 12 fighters, what they say in `raw/1271.bin` and on,
-and the poses that others win and all lose with in record 674.
+the poses 13 fighters win with in records 909 to 921,
+and in record 674 those the creatures win and everybody loses with.
 `cpu/tables.bin` has the lists of pads the computer's fighters press, and their odds for
 13 opponents on three levels.
 The full gallery keeps the other environments, including the texture-only background at 638.
