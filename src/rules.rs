@@ -71,6 +71,8 @@ pub struct Item {
     /// What it does, with `%d` for the amount.
     pub note: String,
     pub kind: u8,
+    /// How much life it takes when it is thrown at somebody.
+    pub damage: u8,
     /// See the constants of [`Item`].
     pub flags: u8,
     pub action: Use,
@@ -254,6 +256,7 @@ fn items(exe: &Exe) -> Result<Vec<Item>> {
             })?,
             note: exe.text(pointer(20))?.replace("%%", "%"),
             kind: row[0],
+            damage: row[1],
             flags,
             action,
             amount: half(2) as i16,
@@ -443,7 +446,7 @@ impl Rules {
     fn write(&self) -> Result<Vec<u8>> {
         let mut out = vec![self.items.len() as u8];
         for item in &self.items {
-            out.extend([item.kind, item.flags, item.action as u8]);
+            out.extend([item.kind, item.damage, item.flags, item.action as u8]);
             out.extend(item.amount.to_le_bytes());
             out.extend(item.price.to_le_bytes());
             put(&mut out, item.name.as_bytes())?;
@@ -491,14 +494,15 @@ impl Rules {
         let mut r = Reader(data);
         let mut rules = Self::default();
         for _ in 0..r.byte()? {
-            let head = r.take(3)?;
+            let head = r.take(4)?;
             let action = USES.iter().map(|(_, action)| *action);
             rules.items.push(Item {
                 kind: head[0],
-                flags: head[1],
+                damage: head[1],
+                flags: head[2],
                 action: action
                     .chain([Use::Potion, Use::Throw])
-                    .find(|&action| action as u8 == head[2])
+                    .find(|&action| action as u8 == head[3])
                     .context("unknown use of a Quest item")?,
                 amount: r.half()? as i16,
                 price: r.half()?,
@@ -619,6 +623,7 @@ mod tests {
         assert_eq!(item(31).note, "Max Life +%d%");
         assert_eq!(item(52).action, Use::BlueJelly);
         assert_eq!(item(59).action, Use::Throw);
+        assert_eq!([41, 51, 58, 61].map(|id| item(id).damage), [0, 1, 100, 70]);
         assert_eq!(item(74).action, Use::BadChicken);
         assert_eq!(item(117).name, "Wise Rock");
         assert_eq!(rules.colors[29].0, "White");
