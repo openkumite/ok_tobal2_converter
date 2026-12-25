@@ -4,13 +4,13 @@ const {items, counts, disc} = window.TOBAL;
 const records = new Map(items.filter(x => x.group !== undefined).map(x => [x.id, x]));
 const categories = ["Characters","Arenas","Images","Music","SFX","Movies","VFX","Motion","Models","Sequences","Other"];
 const notes = {
-  Characters: "Neutral poses are estimates. Select a fighter to inspect available models, texture sheets and original bundles.",
+  Characters: "Select a fighter to play its moves and save them as GLB, or to inspect its models, texture sheets and original bundles. Still previews use an estimated pose.",
   Arenas: "Stage previews use available disc textures. Unresolved faces are shaded gray. Some bundles contain textures only.",
   Models: "Individual model bundles, including variants and records with no geometry.",
   Images: "Decoded TIMs and video memory uploads. Select an image to inspect its available palettes.",
   VFX: "Mixed group 4 resources, including effect textures. The original scripts and other blocks are available as binary files.",
   SFX: "Voice samples use the VAG header rate. Bank samples play at 22,050 Hz without instrument pitch changes.",
-  Motion: "Raw action and motion data from groups 2, 6 and 7. Animation playback is unavailable.",
+  Motion: "Raw action and motion data from groups 2, 6 and 7. To see the moves, open a fighter under Characters.",
   Sequences: "PlayStation sequence data. The original sound banks are catalogued separately.",
   Other: "Original resources and unindexed sectors. Record numbers follow the disc's file table."
 };
@@ -228,6 +228,15 @@ function openItem(i) {
   function files() {
     if (entry.file) link(entry.file,"Save "+ext(entry));
     for (const path of entry.parts||[]) link(path,path.split("/").pop());
+  }
+  for (const m of models(entry).filter(m => m.motion)) {
+    const b=button("▶ Moves · "+pad(m.id),()=>{
+      choose(b);
+      playMotion(display,m);
+      link(m.motion.glb,"GLB · "+m.motion.moves+" moves · "+(m.motion.bytes/1e6).toFixed(1)+" MB");
+      files();
+    });
+    $("#variants").append(b);
   }
   for (const m of models(entry)) {
     const b=button("3D · "+pad(m.id),()=>{

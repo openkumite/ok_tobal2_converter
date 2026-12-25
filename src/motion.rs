@@ -195,6 +195,73 @@ impl<'a> Clip<'a> {
     }
 }
 
+pub const MAX_CHANNELS: usize = 73;
+
+/// Evaluate the pose for a game tick. No allocation or dependency on the
+/// previous pose, so forward playback, seeking and replay agree.
+pub fn sample<'a>(clip: &Clip<'_>, tick: u8, dst: &'a mut [i16]) -> Result<&'a [i16]> {
+    ensure!(tick <= clip.end_tick, "tick outside motion");
+    let dst = dst
+        .get_mut(..clip.tracks.len())
+        .context("short pose buffer")?;
+    for (out, track) in dst.iter_mut().zip(&clip.tracks) {
+        *out = channel(track, tick)?;
+    }
+    Ok(dst)
+}
+
+fn channel(track: &Track<'_>, tick: u8) -> Result<i16> {
+    // The implicit values come from the motion constant table.
+    if let Some(&v) = [0, 1024, -1024, 2048].get(track.mode() as usize) {
+        return Ok(v);
+    }
+    let mut a = track.key(0).context("missing first key")?;
+    if tick == 0 || track.mode() == 4 {
+        return Ok(a.value);
+    }
+    for i in 1..track.key_count() {
+        let b = track.key(i).context("missing motion key")?;
+        // Only the explicitly timed inner keys bypass interpolation. At
+        // the endpoint a long arc can differ from its stored key by one unit.
+        if tick == b.tick && i + 1 < track.key_count() {
+            return Ok(b.value);
+        }
+        if tick <= b.tick {
+            return between(track.mode(), a, b, tick);
+        }
+        a = b;
+    }
+    anyhow::bail!("missing final key")
+}
+
+// The PS1 evaluator reduces precision before multiplying long spans, and
+// truncates divisions towards zero. A floating-point spline differs even
+// on short clips. Keep the tangent contribution separately rounded.
+fn between(mode: u8, a: Key, b: Key, tick: u8) -> Result<i16> {
+    let span = i32::from(b.tick) - i32::from(a.tick);
+    let t = i32::from(tick) - i32::from(a.tick);
+    let start = i32::from(a.value);
+    let delta = start - i32::from(b.value);
+    if mode == 5 {
+        return Ok((start - delta * t / span) as i16);
+    }
+    let shift = (span >> 6) + (t >> 6);
+    let scale = if mode == 7 { delta.abs() >> 12 } else { 0 };
+    let numerator = (t * t * (2 * t - 3 * span)) >> shift;
+    let denominator = (span * span * span) >> (shift + scale);
+    ensure!(denominator != 0, "invalid motion scale");
+    let curve = numerator.wrapping_mul(delta >> scale) / denominator;
+    let tangent = if mode == 7 {
+        let m = i32::from(a.coefficient.context("missing initial tangent")?);
+        let n = i32::from(b.coefficient.context("missing final tangent")?);
+        let v = (t * (m + n) - span * m).wrapping_mul(t) >> shift;
+        v.wrapping_mul(t - span) / ((span * span) >> shift)
+    } else {
+        0
+    };
+    Ok(start.wrapping_add(curve).wrapping_add(tangent) as i16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +363,49 @@ mod tests {
         let clip = Bank::read(&b)?.clip(0)?;
         assert_eq!(clip.tracks.len(), 70);
         assert_eq!(clip.extra, [0, 2, 3, 4]);
+        Ok(())
+    }
+    #[test]
+    fn signed_curves_and_linear_segments_round_per_term() -> Result<()> {
+        let a = Key {
+            tick: 2,
+            value: 100,
+            coefficient: Some(-4),
+        };
+        let b = Key {
+            tick: 10,
+            value: 50,
+            coefficient: Some(8),
+        };
+        assert_eq!(between(5, a, b, 4)?, 88);
+        assert_eq!(between(6, a, b, 4)?, 93);
+        assert_eq!(between(7, a, b, 4)?, 86);
+        assert_eq!(between(7, a, b, 6)?, 63);
+        Ok(())
+    }
+    #[test]
+    fn last_tick_uses_fixed_point_curve_rounding() -> Result<()> {
+        let mut data = vec![1, 0, 0, 0, 8, 0, 0, 0, 21, 30, 30, 0, 0, 7];
+        data.resize(38, 0);
+        for word in [-1000i16, 0, 3101, 0] {
+            data.extend(word.to_le_bytes());
+        }
+        let clip = Bank::read(&data)?.clip(0)?;
+        assert_eq!(channel(&clip.tracks[0], 20)?, 3102);
+        Ok(())
+    }
+    #[test]
+    fn implicit_channels_keep_their_sign_and_ignore_padding() -> Result<()> {
+        let mut bytes = vec![1, 0, 0, 0, 8, 0, 0, 0, 60, 29, 30, 0, 0, 0x88, 6];
+        bytes.resize(38, 0);
+        let clip = Bank::read(&bytes)?.clip(0)?;
+        let mut dst = [-1; MAX_CHANNELS];
+        let pose = sample(&clip, 18, &mut dst)?;
+        assert_eq!(pose.len(), 63);
+        assert_eq!(pose[..4], [0, 1024, -1024, 2048]);
+        assert!(sample(&clip, 59, &mut dst).is_ok());
+        assert!(sample(&clip, 60, &mut dst).is_err());
+        assert!(sample(&clip, 1, &mut dst[..12]).is_err());
         Ok(())
     }
 }

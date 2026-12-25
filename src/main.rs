@@ -1,4 +1,5 @@
 mod export;
+mod glb;
 mod mesh;
 mod pack;
 use ok_tobal2_converter::rle;
@@ -64,7 +65,9 @@ fn convert(input: &Path, root: &Path, video: bool, only_archive: bool) -> Result
         !root.exists() || fs::read_dir(root)?.next().is_none(),
         "output is not empty. Choose a new directory"
     );
-    for dir in ["raw", "parts", "images", "music", "sfx", "movies", "models"] {
+    for dir in [
+        "raw", "parts", "images", "music", "sfx", "movies", "models", "motions",
+    ] {
         fs::create_dir_all(root.join(dir))?
     }
     let mut items = vec![];
@@ -95,6 +98,7 @@ fn save_gallery(root: &Path, manifest: &Value) -> Result<()> {
         ("index.html", include_str!("../gallery/index.html")),
         ("gallery.css", include_str!("../gallery/gallery.css")),
         ("gallery.js", include_str!("../gallery/gallery.js")),
+        ("motion.js", include_str!("../gallery/motion.js")),
     ] {
         fs::write(root.join(name), contents)?;
     }

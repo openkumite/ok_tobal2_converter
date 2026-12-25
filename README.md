@@ -87,7 +87,29 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 | Movies | 18 STR clips converted to MP4 at 15 or 30 fps with audio. |
 | Motion, effects and sequences | 262 motion banks contain 11,928 clips. The gallery shows clip counts, raw blocks, group 4 texture previews and sequence files. Group 4 contains mixed resources. Their exact purpose is still being identified. |
 
-**Preview limits.** Fighter previews use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned. Stage chunks may be incomplete. Arena faces with unresolved textures use gray shading. Palette pairing for separate character uploads uses recorded order. There is no animation, battle effect or music sequence playback engine yet.
+| Moves | 215 GLB files, one for each battle model, with every move of its fighter. |
+
+**Preview limits.** The still previews of fighters use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned there, but not in the moves. Stage chunks may be incomplete. Arena faces with unresolved textures use gray shading. Palette pairing for separate character uploads uses recorded order. There is no battle effect or music sequence playback engine yet.
+
+## Moves as GLB
+
+Open a fighter under **Characters** to play its moves, frame by frame or at a quarter of the speed, and to save them.
+The files are `motions/NNNN.glb`, where NNNN is the number of the battle model. The first 15 fighters have two, one for
+each costume. They are glTF 2.0 with everything inside, so Blender, three.js, Godot and others can open them.
+
+- The mesh has its textures and colors, and stands on the floor facing +Z. A unit of the disc is a millimetre, which
+  makes most fighters about 1.7 m tall.
+- Every joint of the game is a node with a name. Those called `skin.NN` are where the mesh hangs between two others.
+- `stance` is how the fighter stands. It is also the rest pose. `move NNNN` is the action with that number, and
+  actions that play the same clip are there once. `extras` has the flags and phase markers of the action.
+- There is a key for each frame of the game, 60 of them in a second. A move goes over the floor as it does in the game.
+- Moves that everybody shares, such as steps, guards and falls, are in `0013.glb` (Chuji). Those only creatures share
+  are with the first fighter of the Quest.
+
+The poses come from the same rules the game uses for its limbs, tails and necks. What depends on the fight is left out:
+heads look straight ahead, and nobody is pushed. Throws are played by one fighter at a time. The files need about
+300 MB, and the copies the gallery plays (`motions/NNNN.js`) another 200 MB. `rig` in the library gives the same poses
+to other programs. It needs the feature of that name.
 
 ## Native geometry reader
 
@@ -166,7 +188,7 @@ fn inspect(bytes: &[u8]) -> anyhow::Result<()> {
 }
 ```
 
-Pass the bytes of the third block, for example `parts/0616_002.bin`. The bank and its clips borrow the input. Modes 0–3 have no stored keys. Mode 4 contains one signed value. Modes 5–7 have an initial key, intermediate ticks and an end key. Mode 7 keeps both signed values at each key. The reader preserves channel modes and trailing words. Assigning tracks to joints, interpolation, move timing and contact rules still need validation in OpenKumite.
+Pass the bytes of the third block, for example `parts/0616_002.bin`. The bank and its clips borrow the input. Modes 0–3 have no stored keys. Mode 4 contains one signed value. Modes 5–7 have an initial key, intermediate ticks and an end key. Mode 7 keeps both signed values at each key. The reader preserves channel modes and trailing words. `motion::sample` gives all channels at one tick, rounded as the PlayStation does. `rig` places the joints with them.
 
 ### Linking actions to clips
 
@@ -185,7 +207,7 @@ folder to obtain the action tables.
 
 ## Export layout
 
-`manifest.json` contains the catalog, counts and relative paths. `catalog.js` carries the same data for browsers opening local files. Archive entries include an ID, group, byte offset in ALLBIN, byte length and links to subresources. A character's `models` list retains repeated slots so consumers can distinguish shared references. The original binary stays in `raw/` even when a preview is available. Derived files go to `parts/`, `models/`, `images/`, `music/`, `movies/` and `sfx/`.
+`manifest.json` contains the catalog, counts and relative paths. `catalog.js` carries the same data for browsers opening local files. Archive entries include an ID, group, byte offset in ALLBIN, byte length and links to subresources. A character's `models` list retains repeated slots so consumers can distinguish shared references. The original binary stays in `raw/` even when a preview is available. Derived files go to `parts/`, `models/`, `motions/`, `images/`, `music/`, `movies/` and `sfx/`.
 
 Keep your disc and exports local. The default `out/` and Cargo's `target/` are ignored by Git.
 
@@ -196,6 +218,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check gallery/gallery.js
+node --check gallery/motion.js
 ```
 
 The tests use synthetic data. Disc access and decoding use the pinned [OpenKumite converter common library](https://github.com/openkumite/ok_converter_common).

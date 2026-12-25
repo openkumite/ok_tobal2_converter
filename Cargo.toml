@@ -13,14 +13,19 @@ required-features = ["cli"]
 
 [features]
 default = ["cli"]
-cli = ["disc", "dep:serde_json", "dep:image", "dep:encoding_rs"]
+cli = ["disc", "rig", "dep:base64", "dep:flate2", "dep:serde_json", "dep:image", "dep:encoding_rs"]
 # `play::from_disc`: the match pack from a disc image
 disc = ["dep:ok_converter_common"]
+# `rig`: the joints of a body in one frame of a clip
+rig = ["dep:glam"]
 
 [dependencies]
 anyhow = "1"
+glam = { version = "0.34", optional = true, default-features = false, features = ["libm"] }
 ok_converter_common = { optional = true, git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc", "psx"] }
 serde_json = { version = "1", optional = true }
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
 image = { optional = true, version = "0.25", default-features = false, features = ["png", "jpeg"] }
 encoding_rs = { version = "0.8", optional = true }
 

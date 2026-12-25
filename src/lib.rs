@@ -14,6 +14,8 @@ pub mod play;
 pub mod quest;
 pub mod reaction;
 pub mod replay;
+#[cfg(feature = "rig")]
+pub mod rig;
 pub mod rle;
 pub mod roster;
 pub mod sound;
