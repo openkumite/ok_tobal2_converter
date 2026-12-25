@@ -278,8 +278,16 @@ pub fn turned([x, y, z]: [i32; 3], turns: u8) -> [i32; 3] {
 pub enum Event {
     /// `slot` is none for those who are not in Quest's list of monsters.
     Opponent { slot: Option<u8>, at: [i32; 2] },
-    /// A door to another map.
-    Door { at: [i32; 2] },
+    /// A passage to another map, or to elsewhere on this one if `to` is 0.
+    Door {
+        at: [i32; 2],
+        height: i32,
+        /// How far it goes to the sides.
+        size: [i32; 2],
+        to: u8,
+        out: [i32; 2],
+        rise: i32,
+    },
     /// A flame, `size` wide, or a ring of sparks that go up, which has no size of its own. `sprite` counts on the sheet
     /// of the effects.
     Light {
@@ -303,6 +311,7 @@ impl Floor<'_> {
         while words.next() == Some(1) {
             let kind = words.next();
             let (mut at, mut value, mut height, mut sprite) = (None, 0, 0, 0);
+            let (mut size, mut out, mut rise) = ([0; 2], [0; 2], 0);
             loop {
                 let Some(field) = words.next() else {
                     return events;
@@ -332,6 +341,11 @@ impl Floor<'_> {
                         )
                     }
                     6 => value = values[0],
+                    9 => size = [values[0], values[1]],
+                    11 => {
+                        out = [values[0], values[2]].map(|v| v.saturating_add(16 * TILE));
+                        rise = values[1];
+                    }
                     12 => sprite = values[0],
                     _ => {}
                 }
@@ -341,7 +355,14 @@ impl Floor<'_> {
                     slot: crate::rules::slot((value & 0xffff) as usize),
                     at,
                 }),
-                (Some(8), Some(at)) => events.push(Event::Door { at }),
+                (Some(8), Some(at)) => events.push(Event::Door {
+                    at,
+                    height,
+                    size,
+                    to: value as u8,
+                    out,
+                    rise,
+                }),
                 // (0x8008f4b8 and 0x8008f618)
                 (Some(11), Some(at)) => events.push(Event::Light {
                     at,
@@ -431,6 +452,11 @@ mod tests {
             },
             Event::Door {
                 at: [59392, 9 * TILE],
+                height: 0,
+                size: [1024; 2],
+                to: 20,
+                out: [16 * TILE; 2],
+                rise: 0,
             },
             Event::Light {
                 at: [17 * TILE, 16 * TILE],
