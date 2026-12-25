@@ -20,6 +20,7 @@ pub mod rig;
 pub mod rle;
 pub mod roster;
 pub mod rules;
+pub mod shots;
 pub mod sound;
 pub mod texture;
 

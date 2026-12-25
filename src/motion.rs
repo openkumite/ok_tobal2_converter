@@ -119,6 +119,45 @@ fn take<'a>(stream: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     *stream = rest;
     Ok(head)
 }
+/// The channels a stream describes: the three bits of each, how many keys it has, when they are, and their values.
+pub(crate) fn channels<'a>(
+    modes: &[u8],
+    n: usize,
+    end: u8,
+    counts: &mut &'a [u8],
+    times: &mut &'a [u8],
+    values: &mut &'a [u8],
+) -> Result<Vec<Track<'a>>> {
+    let mut tracks = Vec::with_capacity(n);
+    for i in 0..n {
+        let bit = i * 3;
+        let pair =
+            u16::from_le_bytes([modes[bit / 8], modes.get(bit / 8 + 1).copied().unwrap_or(0)]);
+        let mode = ((pair >> (bit % 8)) & 7) as u8;
+        let ticks = if mode >= 5 {
+            let count = take(counts, 1)?[0];
+            take(times, count as usize)?
+        } else {
+            &[][..]
+        };
+        ensure!(
+            ticks.first() != Some(&0)
+                && ticks.last().is_none_or(|&t| t < end)
+                && ticks.windows(2).all(|w| w[0] < w[1]),
+            "nonmonotonic times in channel {i}"
+        );
+        let mut track = Track {
+            mode,
+            times: ticks,
+            values: &[],
+            end,
+        };
+        let width = if mode == 7 { 4 } else { 2 };
+        track.values = take(values, width * track.key_count())?;
+        tracks.push(track);
+    }
+    Ok(tracks)
+}
 impl<'a> Clip<'a> {
     fn read(bytes: &'a [u8], last: bool) -> Result<Self> {
         let &[frame_count, counts_end, lo, hi, flags, ..] = bytes else {
@@ -148,34 +187,7 @@ impl<'a> Clip<'a> {
         );
         let mut counts = take(&mut stream, counts_end - 5 - descriptor_bytes)?;
         let mut times = take(&mut stream, values_start - counts_end)?;
-        let mut tracks = Vec::with_capacity(n);
-        for i in 0..n {
-            let bit = i * 3;
-            let pair =
-                u16::from_le_bytes([modes[bit / 8], modes.get(bit / 8 + 1).copied().unwrap_or(0)]);
-            let mode = ((pair >> (bit % 8)) & 7) as u8;
-            let ticks = if mode >= 5 {
-                let count = take(&mut counts, 1)?[0];
-                take(&mut times, count as usize)?
-            } else {
-                &[][..]
-            };
-            ensure!(
-                ticks.first() != Some(&0)
-                    && ticks.last().is_none_or(|&t| t < end_tick)
-                    && ticks.windows(2).all(|w| w[0] < w[1]),
-                "nonmonotonic times in channel {i}"
-            );
-            let mut track = Track {
-                mode,
-                times: ticks,
-                values: &[],
-                end: end_tick,
-            };
-            let width = if mode == 7 { 4 } else { 2 };
-            track.values = take(&mut stream, width * track.key_count())?;
-            tracks.push(track);
-        }
+        let tracks = channels(modes, n, end_tick, &mut counts, &mut times, &mut stream)?;
         ensure!(times.len() <= 1, "unused keyframe times");
         let mut extra_words = ((flags >> 5) & 3).count_ones() as usize;
         if flags & 0x80 != 0 {
@@ -210,7 +222,7 @@ pub fn sample<'a>(clip: &Clip<'_>, tick: u8, dst: &'a mut [i16]) -> Result<&'a [
     Ok(dst)
 }
 
-fn channel(track: &Track<'_>, tick: u8) -> Result<i16> {
+pub(crate) fn channel(track: &Track<'_>, tick: u8) -> Result<i16> {
     // The implicit values come from the motion constant table.
     if let Some(&v) = [0, 1024, -1024, 2048].get(track.mode() as usize) {
         return Ok(v);
