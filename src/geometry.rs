@@ -48,20 +48,32 @@ fn triple(b: &[u8], at: usize) -> Option<[i32; 3]> {
     let h = |off| word(b, off).map(|n| n as i16 as i32);
     Some([h(at)?, h(at + 2)?, h(at + 4)?])
 }
-fn dimensions(b: &[u8]) -> Option<Dimensions> {
+/// What a model says about its body (0x80072a48): records of a kind and their size, up to one of kind zero.
+fn record(b: &[u8], kind: usize) -> Option<&[u8]> {
     let mut p: usize = 24;
-    // Optional material labels precede the limb dimensions.
-    if dword(b, p)? == 11 {
-        p = p.checked_add(dword(b, p + 4)?)?;
+    loop {
+        let (k, size) = (dword(b, p)?, dword(b, p.checked_add(4)?)?);
+        if k == 0 || size < 8 {
+            return None;
+        }
+        let end = p.checked_add(size)?;
+        if k == kind {
+            return b.get(p + 8..end);
+        }
+        p = end;
     }
-    if dword(b, p)? != 1 || dword(b, p.checked_add(4)?)? != 312 {
-        return None;
-    }
+}
+fn dimensions(b: &[u8]) -> Option<Dimensions> {
+    let rows = record(b, 1).filter(|r| r.len() == 304)?;
     let mut offsets = [[0; 3]; 38];
     for (i, row) in offsets.iter_mut().enumerate() {
-        *row = triple(b, p + 8 + i * 8)?;
+        *row = triple(rows, i * 8)?;
     }
     Some(offsets)
+}
+/// How high the body of a fighter model stands, in the units of its stats.
+pub fn height(b: &[u8]) -> Option<usize> {
+    dword(record(b.get(dword(b, 4)?..)?, 2)?, 0)
 }
 
 impl<'a> Geometry<'a> {

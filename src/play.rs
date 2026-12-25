@@ -179,7 +179,9 @@ pub fn extract(
             ensure!(blocks.len() >= 3, "missing blocks in {id}");
             if kind == 1 {
                 let stats = blocks.get(4).context("missing fighter stats")?;
-                crate::roster::Stats::read(stats).with_context(|| format!("fighter {id}"))?;
+                let model = crate::rle::decode(blocks[0])?;
+                crate::roster::Stats::read(stats, &model)
+                    .with_context(|| format!("fighter {id}"))?;
                 write(&crate::roster::stats_file(id), stats)?;
             }
             for (j, b) in blocks.iter().take(3).enumerate() {
