@@ -178,6 +178,8 @@ pub struct Scene<'a> {
 pub struct Floor<'a> {
     pub width: usize,
     pub height: usize,
+    /// The tile where one who comes from another map begins (0x8009f2a8).
+    pub entry: [usize; 2],
     pub cells: &'a [u8],
     pub events: &'a [u8],
 }
@@ -208,6 +210,7 @@ impl<'a> Scene<'a> {
                 (1..=64).contains(&width) && (1..=64).contains(&height),
                 "invalid Quest map size"
             );
+            let entry = [16, 20].map(|at| dword(b, at).unwrap_or(0));
             let (cells, events) = b
                 .get(128..)
                 .and_then(|s| s.split_at_checked(17 * width * height))
@@ -215,6 +218,7 @@ impl<'a> Scene<'a> {
             floors.push(Floor {
                 width,
                 height,
+                entry,
                 cells,
                 events,
             });
@@ -269,7 +273,68 @@ pub fn turned([x, y, z]: [i32; 3], turns: u8) -> [i32; 3] {
         _ => [-z, y, x],
     }
 }
+/// What a map has on a floor of its own. Points are in the units of the tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// `slot` is none for those who are not in Quest's list of monsters.
+    Opponent { slot: Option<u8>, at: [i32; 2] },
+    /// A door to another map.
+    Door { at: [i32; 2] },
+}
 impl Floor<'_> {
+    /// The list of commands behind the tiles. Each begins with 1 and its kind; fields with a number of values follow up
+    /// to a zero.
+    pub fn events(&self) -> Vec<Event> {
+        let mut words = self
+            .events
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| i32::from_le_bytes(*b));
+        let mut events = Vec::new();
+        while words.next() == Some(1) {
+            let kind = words.next();
+            let (mut at, mut value) = (None, 0);
+            loop {
+                let Some(field) = words.next() else {
+                    return events;
+                };
+                let count = match field {
+                    0 => break,
+                    2 | 11 => 3,
+                    3 | 9 => 2,
+                    4..=7 | 12 => 1,
+                    _ => return events,
+                };
+                let mut values = [0; 3];
+                for value in &mut values[..count] {
+                    let Some(word) = words.next() else {
+                        return events;
+                    };
+                    *value = word;
+                }
+                match field {
+                    // (the middle of the first tile is at -16 tiles, 0x800862e8)
+                    2 | 3 => {
+                        at = Some(
+                            [values[0], values[count - 1]].map(|v| v.saturating_add(16 * TILE)),
+                        )
+                    }
+                    6 => value = values[0],
+                    _ => {}
+                }
+            }
+            match (kind, at) {
+                (Some(1), Some(at)) => events.push(Event::Opponent {
+                    slot: crate::rules::slot((value & 0xffff) as usize),
+                    at,
+                }),
+                (Some(8), Some(at)) => events.push(Event::Door { at }),
+                _ => {}
+            }
+        }
+        events
+    }
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         self.cells
             .as_chunks::<17>()
@@ -312,6 +377,39 @@ pub fn message(data: &[u8], group: usize, index: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn events_of_a_map() {
+        let floor = |words: &[i32]| -> Vec<Event> {
+            let events: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            Floor {
+                width: 0,
+                height: 0,
+                entry: [0; 2],
+                cells: &[],
+                events: &events,
+            }
+            .events()
+        };
+        let opponent = [1, 1, 3, -61440, -45056, 6, 0x200_006e, 4, 3, 0];
+        let door = [
+            1, 8, 2, -6144, 0, -28672, 9, 1024, 1024, 6, 20, 11, 0, 0, 0, 5, 0, 12, 0, 0,
+        ];
+        let mut words = opponent.to_vec();
+        words.extend(door);
+        words.extend([0, 0x0224_0006]);
+        let expected = [
+            Event::Opponent {
+                slot: Some(21),
+                at: [TILE, 5 * TILE],
+            },
+            Event::Door {
+                at: [59392, 9 * TILE],
+            },
+        ];
+        assert_eq!(floor(&words), expected);
+        assert_eq!(floor(&words[..15]), expected[..1]);
+        assert_eq!(floor(&[1, 1, 99, 0]), []);
+    }
     #[test]
     fn signed_points_and_short_directory() {
         let mut object = Vec::new();
