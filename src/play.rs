@@ -163,6 +163,11 @@ pub fn extract(
                 .flatten()
                 .map(|id| (id, 0)),
         )
+        .chain(
+            (0..crate::roster::QUEST_START)
+                .filter_map(crate::roster::victory)
+                .map(|id| (id, 7)),
+        )
         .chain(crate::quest::RECORDS.map(|id| (id, 4)))
         .chain(crate::replay::BATTLE_ARENAS.map(|i| (i, 3)))
     {
@@ -193,7 +198,7 @@ pub fn extract(
             }
             write(crate::replay::FILE, &data)?;
         } else if (1271..1320).contains(&id) {
-            crate::sound::boast(&data).with_context(|| format!("voice {id}"))?;
+            crate::sound::boast(&data, 48_000).with_context(|| format!("voice {id}"))?;
             write(&format!("raw/{id:04}.bin"), &data)?;
         } else if id == BLADE {
             let blade = *parts(&data).first().context("missing blade")?;
@@ -226,7 +231,7 @@ pub fn extract(
                 // Models are a mesh, a coarser one for the shadow, and a texture.
                 // Shared actions have no fighter command table, only a directory
                 // and tracks.
-                if matches!(id, 4 | 908 | POSES) && j == 0 {
+                if (matches!(id, 4 | 908 | POSES) || kind == 7) && j == 0 {
                     continue;
                 }
                 let name = format!("parts/{id:04}_{j:03}.bin");
@@ -356,10 +361,15 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 90 + 24 + 48);
+        assert_eq!(reads, 593 + 90 + 24 + 48 + 13);
         assert_eq!(
             files.len(),
-            1216 + 94 + 2 * 215 + 24 * 4 + 48 + usize::from(crate::quest::prologue(&exe).is_some())
+            1216 + 94
+                + 2 * 215
+                + 24 * 4
+                + 48
+                + 13 * 2
+                + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
@@ -368,7 +378,7 @@ mod tests {
                 demo_arenas.contains(&id)
             );
         }
-        for id in [4, 908, POSES] {
+        for id in [4, 908, POSES].into_iter().chain(909..922) {
             assert!(!files.contains(&format!("parts/{id:04}_000.bin")));
         }
         Ok(())
