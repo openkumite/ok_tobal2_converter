@@ -4,10 +4,11 @@ use crate::blocks::{dword, parts, word};
 use crate::texture::Texture;
 use anyhow::{Context, Result, ensure};
 
+const WORDS: usize = 1024 * 512;
 pub struct Vram(Vec<u16>);
 impl Default for Vram {
     fn default() -> Self {
-        Self(vec![0; 1024 * 512])
+        Self(vec![0; WORDS])
     }
 }
 impl Vram {
@@ -69,20 +70,43 @@ impl Vram {
     /// word is transparent. The high bit belongs to the blending mode.
     #[inline]
     pub fn texel(&self, page: u16, clut: u16, u: u8, v: u8) -> u16 {
-        let depth = (page >> 7) & 3;
-        if depth == 3 {
-            return 0;
+        self.sampler(page, clut).texel(u, v)
+    }
+    /// What all texels of one packet have in common, worked out once.
+    #[inline]
+    pub fn sampler(&self, page: u16, clut: u16) -> Sampler<'_> {
+        let depth = u32::from((page >> 7) & 3);
+        Sampler {
+            // (it is always as large; without a page nothing is seen)
+            words: self.0.first_chunk().filter(|_| depth != 3),
+            x: usize::from(page & 15) * 64,
+            y: usize::from(page & 16) * 16,
+            clut: usize::from(clut & 0x7fff) * 16,
+            depth: depth.min(2),
         }
-        let x = usize::from(page & 15) * 64;
-        let y = usize::from(page & 16) * 16 + usize::from(v);
-        let px = usize::from(u);
-        let packed = self.0[1024 * y + ((x + (px >> (2 - depth))) & 1023)];
-        if depth == 2 {
+    }
+}
+/// Reads the texels of one page through one palette.
+#[derive(Clone, Copy)]
+pub struct Sampler<'a> {
+    words: Option<&'a [u16; WORDS]>,
+    x: usize,
+    y: usize,
+    clut: usize,
+    depth: u32,
+}
+impl Sampler<'_> {
+    #[inline(always)]
+    pub fn texel(&self, u: u8, v: u8) -> u16 {
+        let Some(words) = self.words else { return 0 };
+        let (px, y) = (usize::from(u), self.y + usize::from(v));
+        let packed = words[(1024 * y + ((self.x + (px >> (2 - self.depth))) & 1023)) % WORDS];
+        if self.depth == 2 {
             return packed;
         }
-        let bits = 4 << depth;
+        let bits = 4 << self.depth;
         let index = (packed >> ((px * bits) & 15)) & ((1 << bits) - 1);
-        self.0[(usize::from(clut & 0x7fff) * 16 + usize::from(index)) & 0x7ffff]
+        words[(self.clut + usize::from(index)) % WORDS]
     }
 }
 #[cfg(test)]
