@@ -153,6 +153,7 @@ pub fn extract(
         (1100, 0),
         (crate::items::RECORD, 0),
         (crate::shots::RECORD, 0),
+        (crate::score::RECORD, 11),
     ];
     for (id, kind) in common
         .into_iter()
@@ -197,6 +198,9 @@ pub fn extract(
                 demo.pads()?;
             }
             write(crate::replay::FILE, &data)?;
+        } else if id == crate::score::RECORD {
+            crate::score::check(&data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
         } else if (1271..1320).contains(&id) {
             crate::sound::boast(&data, 48_000).with_context(|| format!("voice {id}"))?;
             write(&format!("raw/{id:04}.bin"), &data)?;
@@ -361,10 +365,11 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 90 + 24 + 48 + 13);
+        assert_eq!(reads, 593 + 90 + 24 + 48 + 13 + 1);
         assert_eq!(
             files.len(),
             1216 + 94
+                + 1
                 + 2 * 215
                 + 24 * 4
                 + 48
