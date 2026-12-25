@@ -84,6 +84,9 @@ pub fn songs_from_disc(
     Ok(any)
 }
 
+/// The model of what Oliems throws.
+const BLADE: usize = 1087;
+
 /// Fetch takes an ALLBIN sector and byte count. Keep the same relative
 /// names as the desktop archive export so both layouts work unchanged.
 pub fn extract(
@@ -133,6 +136,7 @@ pub fn extract(
         (908, 2), // shared Quest actions in the 0x8e00 range
         (1108, 0),
         (crate::quest::DIALOGUE, 0),
+        (BLADE, 0),
         (1089, 0),
         (1093, 0),
         (1097, 0),
@@ -168,6 +172,13 @@ pub fn extract(
                 demo.pads()?;
             }
             write(crate::replay::FILE, &data)?;
+        } else if id == BLADE {
+            let blade = *parts(&data).first().context("missing blade")?;
+            ensure!(
+                crate::geometry::Geometry::tool(blade).is_some(),
+                "invalid blade"
+            );
+            write(&format!("parts/{id:04}_000.bin"), blade)?;
         } else if matches!(id, 1089 | 1093 | 1097 | 1100) {
             crate::vram::Vram::default().hud(id, &data)?;
             write(&format!("raw/{id:04}.bin"), &data)?;
@@ -322,10 +333,10 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 592 + 88);
+        assert_eq!(reads, 593 + 88);
         assert_eq!(
             files.len(),
-            1215 + 91 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1216 + 91 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
