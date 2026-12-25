@@ -92,12 +92,69 @@ pub struct Enemy {
     /// amount of money and a random potion.
     pub drops: Vec<(u8, u8)>,
 }
+/// What stands in the middle of a cell of a generated floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thing {
+    /// A slot of the roster.
+    Opponent(u8),
+    /// The way to the next generated floor.
+    Shaft,
+    /// The way to a floor of the map of the dungeon.
+    Landing(u8),
+}
+impl Thing {
+    fn write(self) -> [u8; 2] {
+        match self {
+            Self::Opponent(slot) => [1, slot],
+            Self::Shaft => [3, 0],
+            Self::Landing(floor) => [4, floor],
+        }
+    }
+    fn read([kind, value]: [u8; 2]) -> Result<Self> {
+        Ok(match kind {
+            1 => Self::Opponent(value),
+            3 => Self::Shaft,
+            4 => Self::Landing(value),
+            _ => anyhow::bail!("unknown thing on a Quest floor"),
+        })
+    }
+}
+/// When more things come to a floor (0x800a9c30).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wave {
+    #[default]
+    Never,
+    /// Once, when all opponents are beaten.
+    Cleared,
+    /// Every time that so many opponents are beaten.
+    Every(u8),
+}
+/// The script of a generated floor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Level {
+    pub things: Vec<Thing>,
+    pub wave: Wave,
+    /// How many of `later` come in a wave.
+    pub more: u8,
+    pub later: Vec<Thing>,
+    /// The most opponents that can come to the floor.
+    pub most: u8,
+}
+impl Level {
+    pub fn opponents(&self) -> impl Iterator<Item = u8> + '_ {
+        let all = self.things.iter().chain(&self.later);
+        all.filter_map(|thing| match thing {
+            Thing::Opponent(slot) => Some(*slot),
+            _ => None,
+        })
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dungeon {
     /// The items that can be found here.
     pub items: Vec<u8>,
-    /// The opponents of each floor, as slots of the roster. Many are in the list more than once.
-    pub floors: Vec<Vec<u8>>,
+    /// The generated floors, between the entrance and the last floor.
+    pub floors: Vec<Level>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
@@ -139,7 +196,7 @@ impl<'a> Exe<'a> {
 }
 
 /// The slot of a fighter in the roster, by the model that the scripts of Quest name.
-fn slot(model: usize) -> Option<u8> {
+pub(crate) fn slot(model: usize) -> Option<u8> {
     let n = model.checked_sub(92)?;
     let slot = crate::roster::QUEST_START + n / 3;
     (n % 3 == 0 && slot < crate::roster::PLAYABLE).then_some(slot as u8)
@@ -223,6 +280,54 @@ fn enemies(exe: &Exe) -> Result<BTreeMap<u8, Enemy>> {
     }
     anyhow::bail!("endless list of Quest opponents")
 }
+/// The lines of a generated floor (0x800a9410, 0x800a9898).
+fn level(exe: &Exe, mut from: usize) -> Result<Level> {
+    let mut level = Level {
+        most: 15,
+        ..Level::default()
+    };
+    let mut later = false;
+    for _ in 0..256 {
+        let line = exe.word(from)?;
+        from += 4;
+        let value = line & 0xff_ffff;
+        let thing = match line >> 24 {
+            // (5, 6, 7 and 13 are opponents too, who come by themselves)
+            1 | 5 | 6 | 7 | 13 => {
+                Thing::Opponent(slot(value & 0xffff).context("unknown Quest opponent")?)
+            }
+            3 => Thing::Shaft,
+            4 => Thing::Landing(value as u8),
+            8 => {
+                level.more = value as u8;
+                level.wave = match (value >> 8 & 255, value >> 16) {
+                    (1, _) => Wave::Cleared,
+                    (_, 0) => Wave::Never,
+                    (_, n) => Wave::Every(n as u8),
+                };
+                later = true;
+                continue;
+            }
+            9 => {
+                later = false;
+                continue;
+            }
+            12 => {
+                level.most = value as u8;
+                continue;
+            }
+            255 => return Ok(level),
+            // (14 is the music)
+            _ => continue,
+        };
+        if later {
+            level.later.push(thing);
+        } else {
+            level.things.push(thing);
+        }
+    }
+    anyhow::bail!("endless Quest floor")
+}
 fn dungeon(exe: &Exe, mut at: usize) -> Result<Dungeon> {
     let mut dungeon = Dungeon::default();
     for _ in 0..512 {
@@ -231,21 +336,7 @@ fn dungeon(exe: &Exe, mut at: usize) -> Result<Dungeon> {
             return Ok(dungeon);
         }
         match line >> 24 {
-            1 => {
-                let mut floor = Vec::new();
-                let mut from = exe.word(at + 4)?;
-                for step in 0.. {
-                    ensure!(step < 256, "endless Quest floor");
-                    let line = exe.word(from)?;
-                    from += 4;
-                    match line >> 24 {
-                        1 => floor.push(slot(line & 0xffff).context("unknown Quest opponent")?),
-                        255 => break,
-                        _ => {}
-                    }
-                }
-                dungeon.floors.push(floor);
-            }
+            1 => dungeon.floors.push(level(exe, exe.word(at + 4)?)?),
             2 => dungeon.items.push((line >> 8) as u8),
             _ => {}
         }
@@ -292,6 +383,10 @@ fn put(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
 }
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
+    fn things(&mut self) -> Result<Vec<Thing>> {
+        let list = self.list()?.as_chunks::<2>().0;
+        list.iter().map(|&thing| Thing::read(thing)).collect()
+    }
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let (a, b) = self.0.split_at_checked(n).context("short Quest rules")?;
         self.0 = b;
@@ -344,7 +439,16 @@ impl Rules {
             put(&mut out, &dungeon.items)?;
             out.push(dungeon.floors.len() as u8);
             for floor in &dungeon.floors {
-                put(&mut out, floor)?;
+                for list in [&floor.things, &floor.later] {
+                    let list: Vec<_> = list.iter().flat_map(|thing| thing.write()).collect();
+                    put(&mut out, &list)?;
+                }
+                let wave = match floor.wave {
+                    Wave::Never => 0,
+                    Wave::Every(n) => n,
+                    Wave::Cleared => 255,
+                };
+                out.extend([wave, floor.more, floor.most]);
             }
         }
         Ok(out)
@@ -392,9 +496,22 @@ impl Rules {
         for _ in 0..r.byte()? {
             let items = r.list()?.to_vec();
             let n = r.byte()?;
-            let floors = (0..n)
-                .map(|_| Ok(r.list()?.to_vec()))
-                .collect::<Result<_>>()?;
+            let mut floors = Vec::new();
+            for _ in 0..n {
+                let (first, later) = (r.things()?, r.things()?);
+                let [wave, more, most] = r.take(3)?.try_into()?;
+                floors.push(Level {
+                    things: first,
+                    wave: match wave {
+                        0 => Wave::Never,
+                        255 => Wave::Cleared,
+                        n => Wave::Every(n),
+                    },
+                    more,
+                    later,
+                    most,
+                });
+            }
             rules.dungeons.push(Dungeon { items, floors });
         }
         ensure!(r.0.is_empty(), "Quest rules are too long");
@@ -420,7 +537,8 @@ impl Rules {
                     .dungeons
                     .iter()
                     .flat_map(|d| &d.floors)
-                    .all(|f| !f.is_empty() && f.iter().all(|s| rules.enemies.contains_key(s))),
+                    .all(|f| f.opponents().count() > 0
+                        && f.opponents().all(|s| rules.enemies.contains_key(&s))),
             "bad Quest opponents"
         );
         Ok(rules)
@@ -474,9 +592,35 @@ mod tests {
         let floors = rules.dungeons.iter().map(|d| d.floors.len());
         assert_eq!(floors.collect::<Vec<_>>(), [4, 7, 4, 4, 6, 11, 36]);
         // The first floor: a jelly with 50 life at level 1 that leaves a jelly to eat.
-        let first = &rules.enemies[&rules.dungeons[0].floors[0][0]];
+        let floor = &rules.dungeons[0].floors[0];
+        let first = &rules.enemies[&floor.opponents().next().unwrap()];
         assert_eq!((first.life, first.levels), (50, [1; LEVELS]));
         assert_eq!(first.drops, [(10, 52)]);
+        assert_eq!((floor.things[0], floor.wave), (Thing::Shaft, Wave::Never));
+        // Every floor has one way on. In the ship it comes when all opponents are beaten.
+        for (i, dungeon) in rules.dungeons.iter().enumerate() {
+            for (n, floor) in dungeon.floors.iter().enumerate() {
+                let way = if n + 1 == dungeon.floors.len() {
+                    Thing::Landing(3)
+                } else {
+                    Thing::Shaft
+                };
+                let ways = |list: &[Thing]| list.iter().filter(|&&t| t == way).count();
+                let later = ways(&floor.later);
+                assert_eq!(ways(&floor.things) + later, 1, "{i} {n}");
+                assert!(i != 2 || later == 1);
+                assert!(floor.things.len() < 16);
+                if later == 1 {
+                    assert_eq!(floor.wave, Wave::Cleared);
+                    assert_eq!(usize::from(floor.more), floor.later.len());
+                }
+            }
+        }
+        let pyramid = &rules.dungeons[1].floors[3];
+        assert_eq!(
+            (pyramid.wave, pyramid.more, pyramid.most),
+            (Wave::Every(4), 2, 18)
+        );
         Ok(())
     }
 }
