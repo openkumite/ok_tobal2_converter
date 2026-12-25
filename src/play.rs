@@ -114,6 +114,7 @@ pub fn extract(
     write(crate::font::FILE, &crate::font::extract(exe)?)?;
     write(crate::bodies::FILE, &crate::bodies::extract(exe)?)?;
     write(crate::reaction::FILE, &crate::reaction::extract(exe)?)?;
+    write(crate::cpu::FILE, &crate::cpu::extract(exe)?)?;
     let catalog = crate::roster::catalog(exe)?;
     write(crate::roster::CATALOG_FILE, &catalog)?;
     let actors = crate::roster::parse(&catalog)?
@@ -271,6 +272,7 @@ mod tests {
                     crate::sound::FILE,
                     crate::font::FILE,
                     crate::bodies::FILE,
+                    crate::cpu::FILE,
                 ]
                 .contains(&key)
                 {
@@ -314,7 +316,7 @@ mod tests {
         assert_eq!(reads, 591 + 88);
         assert_eq!(
             files.len(),
-            1213 + 90 + 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1213 + 91 + 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {

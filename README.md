@@ -18,6 +18,8 @@ The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 and 70 kinds of strikes. `parts/fonts.bin` has the letters of the game's own messages.
 `sound/tables.bin` says which effect, voice or step belongs to which command of a move
 and which song to which arena. The sound banks are next to it.
+`cpu/tables.bin` has the lists of pads the computer's fighters press, and their odds for
+13 opponents on three levels.
 The full gallery keeps the other environments, including the texture-only background at 638.
 The game's stage number 8 refers to archive entry 653.
 
