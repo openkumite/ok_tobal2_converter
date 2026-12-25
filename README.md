@@ -5,7 +5,7 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 ## OpenKumite match pack
 
 The portable Rust API `play::extract` reads your local
-SLPM-86033 disc and writes 1,518 files, plus the opening speech in
+SLPM-86033 disc and writes 1,735 files, plus the opening speech in
 `parts/prologue.txt` when detected on the English v1.01b disc. The catalog in `parts/roster.bin`
 maps the roster to the disc's names, 215 battle meshes and 200 move banks.
 The pack also includes the common and Quest action banks, the HUD, title and
@@ -13,6 +13,8 @@ portrait atlases, the 15 battle environments and the original demo inputs.
 Quest uses 51 sets of texture, object and map records and the dialogue bank.
 The portable reader exposes each floor, tile placements, model geometry and
 English lines. The disc files stay on the player’s device.
+`parts/quest.bin` has the 117 items of Quest with prices and amounts, the life, levels and drops of its opponents,
+and who is on each floor of the seven generated dungeons (`rules` in the library).
 The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 `parts/bodies.bin` has the spheres a body is hit on and strikes with, for 40 builds
 and 70 kinds of strikes. `parts/fonts.bin` has the letters of the game's own messages.
