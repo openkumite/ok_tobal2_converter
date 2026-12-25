@@ -126,11 +126,18 @@ pub fn extract(
     let actors = crate::roster::parse(&catalog)?
         .into_iter()
         .flat_map(|fighter| {
+            let finer = fighter
+                .models
+                .into_iter()
+                .filter_map(crate::roster::finer)
+                .map(|id| (id, 1));
             [
                 (fighter.models[0], 1),
                 (fighter.models[1], 1),
                 (usize::from(fighter.bank), 2),
             ]
+            .into_iter()
+            .chain(finer)
         })
         .collect::<std::collections::BTreeSet<_>>();
     let common = [
@@ -150,6 +157,12 @@ pub fn extract(
     for (id, kind) in common
         .into_iter()
         .chain(actors)
+        .chain(
+            (0..crate::roster::QUEST_START)
+                .filter_map(crate::sound::boasts)
+                .flatten()
+                .map(|id| (id, 0)),
+        )
         .chain(crate::quest::RECORDS.map(|id| (id, 4)))
         .chain(crate::replay::BATTLE_ARENAS.map(|i| (i, 3)))
     {
@@ -179,6 +192,9 @@ pub fn extract(
                 demo.pads()?;
             }
             write(crate::replay::FILE, &data)?;
+        } else if (1271..1320).contains(&id) {
+            crate::sound::boast(&data).with_context(|| format!("voice {id}"))?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
         } else if id == BLADE {
             let blade = *parts(&data).first().context("missing blade")?;
             ensure!(
@@ -340,10 +356,10 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 90);
+        assert_eq!(reads, 593 + 90 + 24 + 48);
         assert_eq!(
             files.len(),
-            1216 + 94 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1216 + 94 + 2 * 215 + 24 * 4 + 48 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {

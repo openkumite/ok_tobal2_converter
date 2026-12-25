@@ -5,7 +5,7 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 ## OpenKumite match pack
 
 The portable Rust API `play::extract` reads your local
-SLPM-86033 disc and writes 1,735 files, plus the opening speech in
+SLPM-86033 disc and writes 1,884 files, plus the opening speech in
 `parts/prologue.txt` when detected on the English v1.01b disc. The catalog in `parts/roster.bin`
 maps the roster to the disc's names, 215 battle meshes and 200 move banks.
 The pack also includes the common and Quest action banks, the HUD, title and
@@ -21,6 +21,8 @@ The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 and 70 kinds of strikes. `parts/fonts.bin` has the letters of the game's own messages.
 `sound/tables.bin` says which effect, voice or step belongs to which command of a move
 and which song to which arena. The sound banks are next to it.
+For the scene after a match there are the finer meshes of 12 fighters, what they say in `raw/1271.bin` and on,
+and the poses that others win and all lose with in record 674.
 `cpu/tables.bin` has the lists of pads the computer's fighters press, and their odds for
 13 opponents on three levels.
 The full gallery keeps the other environments, including the texture-only background at 638.
@@ -47,8 +49,8 @@ Flat packets select a color from a shared group until the draw list advances
 the palette offset. Texture mapping is independent of these colors. The native match also uses
 actor normals, stage corner colors and the original texture page and palette
 coordinates. For example, Chuji and Epon use battle models in records 13 and 19
-for the first costumes. The higher-detail variants in 14 and 20 remain
-available in the gallery.
+for the first costumes. The higher-detail variants in 14 and 20 are
+for the winner of a match, whom the camera comes near to.
 
 To check the pack against your own export, set `OK_TOBAL2_CUE` to the CUE
 path and `OK_TOBAL2_EXPORT` to the export directory, then run

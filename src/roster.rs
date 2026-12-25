@@ -103,6 +103,13 @@ pub struct Stats {
     /// Which of the builds of [`crate::bodies`] it hits and is hit with.
     pub body: u8,
 }
+/// A mesh of the same body with more faces, for when the camera is near: the ten and three of the bosses have one.
+pub const fn finer(model: usize) -> Option<usize> {
+    match model {
+        13..=53 | 73..=88 | 91..=100 if model % 3 == 1 => Some(model + 1),
+        _ => None,
+    }
+}
 pub fn stats_file(model: usize) -> String {
     format!("parts/{model:04}_004.bin")
 }
@@ -212,6 +219,20 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Character>> {
         });
     }
     Ok(actors)
+}
+
+#[test]
+fn a_finer_mesh_follows_that_of_a_fighter() {
+    for starter in STARTERS {
+        assert_eq!(
+            starter.models.map(finer),
+            starter.models.map(|m| Some(m + 1))
+        );
+    }
+    assert_eq!(
+        [12, 14, 55, 67, 91, 102, 166].map(finer),
+        [None, None, None, None, Some(92), None, None]
+    );
 }
 
 #[test]
