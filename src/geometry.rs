@@ -34,10 +34,22 @@ impl Face<'_> {
     }
 }
 
+/// An object of the scenery around a ring, by where its vertices and faces are in the mesh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scenery {
+    pub vertices: std::ops::Range<usize>,
+    pub faces: std::ops::Range<usize>,
+    /// A sphere around it. The camera sees only what is behind a plane of the arena.
+    pub center: [i32; 3],
+    pub radius: i32,
+}
+
 #[derive(Debug, Default)]
 pub struct Geometry<'a> {
     pub vertices: Vec<Vertex>,
     pub faces: Vec<Face<'a>>,
+    /// Only of an arena. What is in none of them is the ring, which is drawn 4/3 as large.
+    pub scenery: Vec<Scenery>,
 }
 
 /// Where each joint is from the one before it: the limbs, then (20..25) a tail, (26, 27) paws, (28, 29) a second
@@ -149,7 +161,7 @@ impl<'a> Geometry<'a> {
             if dword(b, 0) == Some(0x80000002)
                 && let Some(n @ 0..=1024) = dword(b, 4)
             {
-                mesh.objects(b, 8 + 8 * n, n + 1);
+                mesh.objects(b, 8 + 8 * n, n + 1, false);
             }
         }
         if let Some(b) = parts.get(2)
@@ -159,12 +171,12 @@ impl<'a> Geometry<'a> {
             // record starts at byte zero, followed by the other objects
             // and a four-byte null terminator.
             if (n - 4).is_multiple_of(12) && n <= b.len() && dword(b, n - 4) == Some(0) {
-                mesh.objects(b, 0, (n - 4) / 12);
+                mesh.objects(b, 0, (n - 4) / 12, true);
             }
         }
         (!mesh.faces.is_empty()).then_some(mesh)
     }
-    fn objects(&mut self, b: &'a [u8], start: usize, count: usize) {
+    fn objects(&mut self, b: &'a [u8], start: usize, count: usize, scenery: bool) {
         for i in 0..count {
             let Some(offset) = dword(b, start + i * 12) else {
                 break;
@@ -179,6 +191,14 @@ impl<'a> Geometry<'a> {
             if self.batch(block, 16, false).is_none() {
                 self.vertices.truncate(nv);
                 self.faces.truncate(nf);
+            } else if scenery && let Some(center) = triple(b, start + i * 12 + 4) {
+                // SLPM-86033 0x8001eb48.
+                self.scenery.push(Scenery {
+                    vertices: nv..self.vertices.len(),
+                    faces: nf..self.faces.len(),
+                    center,
+                    radius: word(b, start + i * 12 + 10).unwrap_or(0) as i32,
+                });
             }
         }
     }
@@ -365,12 +385,20 @@ mod tests {
     fn scenery_starts_at_the_first_directory_entry() {
         let mut b = vec![0; 16];
         b[0] = 16;
+        b[4..12].copy_from_slice(&[90, 255, 0, 3, 167, 242, 236, 0]);
         b.extend(synthetic_triangle(0));
         let main = 0x80000002u32.to_le_bytes();
         let arena = Geometry::arena(&[&[], &main, &b]).unwrap();
         assert_eq!(arena.faces.len(), 1);
         assert_eq!(arena.vertices[0].position, [1, -1, 3]);
         assert_eq!(arena.faces[0].packet, [0, 1, 2, 0]);
+        let around = Scenery {
+            vertices: 0..3,
+            faces: 0..1,
+            center: [-166, 768, -3417],
+            radius: 236,
+        };
+        assert_eq!(arena.scenery, [around]);
         for n in 0..b.len() {
             assert!(Geometry::arena(&[&[], &main, &b[..n]]).is_none());
         }
