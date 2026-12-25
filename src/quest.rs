@@ -69,6 +69,106 @@ pub fn tile_meshes(data: &[u8], layer: usize) -> Result<Vec<Geometry<'_>>> {
         .collect()
 }
 
+/// What stops or carries a body on a tile. The coordinates are those of the
+/// mesh: about the middle of its tile, with y up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Solid {
+    /// The whole tile is this high.
+    Level(i32),
+    /// A triangle or a quadrangle.
+    Face {
+        corners: Vec<[i32; 3]>,
+        /// In 4096ths.
+        normal: [i32; 3],
+        /// What to add to `point * normal` to have the distance.
+        offset: i32,
+        /// From its lowest corner to the highest.
+        rise: i32,
+    },
+    /// A rectangle to stand on, from its corner with the least x and z.
+    Slab {
+        corner: [i32; 3],
+        size: [i32; 2],
+        normal: [i32; 3],
+        offset: i32,
+    },
+    /// An upright rectangle across an axis (0 is x, 2 is z), which faces up
+    /// or down this axis.
+    Side {
+        axis: usize,
+        middle: [i32; 3],
+        up: bool,
+        /// Half its height and half its width.
+        half: [i32; 2],
+    },
+}
+/// The solids of a mesh list, by mesh. They lie in front of the drawing
+/// commands (read at 0x80088660 and 0x80087890).
+pub fn solids(data: &[u8], layer: usize) -> Result<Vec<Vec<Solid>>> {
+    let p = parts(data);
+    parts(p.get(layer).context("missing Quest object list")?)
+        .into_iter()
+        .enumerate()
+        .map(|(i, b)| tile_solids(b).with_context(|| format!("invalid Quest solids {i}")))
+        .collect()
+}
+fn tile_solids(b: &[u8]) -> Option<Vec<Solid>> {
+    let mut found = Vec::new();
+    let start = dword(b, 4)?;
+    if start == 0 {
+        return Some(found);
+    }
+    let b = b.get(start..)?;
+    if dword(b, 16)? as i32 != -4 {
+        return Some(found);
+    }
+    let end = 16usize.checked_add(dword(b, 20)?)?;
+    let b = b.get(24..end)?;
+    let mut at = 12;
+    loop {
+        // (the bits above name the kind of surface)
+        let op = dword(b, at)? & 255;
+        at += 4;
+        let size = match op {
+            0 | 9 => return Some(found),
+            2 => 36,
+            3 => 44,
+            4 => 28,
+            6 | 7 => 12,
+            5 => 4,
+            _ => return None,
+        };
+        let row = b.get(at..at.checked_add(size)?)?;
+        at += size;
+        let half = |i: usize| i32::from(i16::from_le_bytes([row[i], row[i + 1]]));
+        let point = |i| [half(i), half(i + 2), half(i + 4)];
+        found.push(match op {
+            2 | 3 => {
+                let n = op + 1;
+                Solid::Face {
+                    corners: (0..n).map(|i| point(8 * i)).collect(),
+                    normal: point(8 * n),
+                    offset: half(8 * n + 8),
+                    rise: half(8 * n + 10),
+                }
+            }
+            4 => Solid::Slab {
+                corner: point(0),
+                size: [half(14), half(22)],
+                normal: point(8),
+                offset: half(24),
+            },
+            5 => Solid::Level(dword(row, 0)? as i32),
+            _ => Solid::Side {
+                axis: if op == 6 { 2 } else { 0 },
+                middle: point(0),
+                up: half(6) >= 0,
+                half: [half(8), half(10)],
+            },
+        });
+    }
+}
+
 #[derive(Debug)]
 pub struct Scene<'a> {
     pub header: &'a [u8],
@@ -293,6 +393,43 @@ mod tests {
         assert_eq!(s.resolve(1, 181, 1), None);
     }
     #[test]
+    fn solids_in_front_of_a_mesh() {
+        let mut b = Vec::new();
+        for word in [
+            0x8000_0003u32,
+            8,
+            0,
+            0,
+            0,
+            0,
+            -4i32 as u32,
+            48,
+            4,
+            40,
+            3,
+            0x106,
+            0x0666_0000,
+            0x1000_f800,
+            0x0800_0666,
+            5,
+            512,
+            9,
+            0,
+        ] {
+            b.extend(word.to_le_bytes());
+        }
+        let wall = Solid::Side {
+            axis: 2,
+            middle: [0, 0x666, -2048],
+            up: true,
+            half: [0x666, 2048],
+        };
+        assert_eq!(tile_solids(&b), Some(vec![wall, Solid::Level(512)]));
+        b[44] = 77;
+        assert_eq!(tile_solids(&b), None);
+        assert_eq!(tile_solids(&b[..40]), None);
+    }
+    #[test]
     fn a_wall_turns_to_its_side() {
         let middle = [0, 100, -2048];
         let sides = [0, 1, 2, 3].map(|i| turned(middle, i));
@@ -322,7 +459,7 @@ mod tests {
     #[ignore = "needs OK_TOBAL2_EXPORT"]
     fn read_rooms() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var("OK_TOBAL2_EXPORT")?);
-        let mut count = [0usize; 5];
+        let mut count = [0usize; 6];
         for id in 0..COUNT {
             let [tex, geo, map] = records(id)
                 .unwrap()
@@ -337,6 +474,9 @@ mod tests {
             for layer in 0..2 {
                 let models = tile_meshes(&geo, layer)
                     .with_context(|| format!("scene {id} layer {layer}"))?;
+                let solids = solids(&geo, layer).with_context(|| format!("scene {id}"))?;
+                ensure!(solids.len() == models.len(), "solids of scene {id}");
+                count[5] += solids.iter().map(Vec::len).sum::<usize>();
                 count[0] += models.len();
                 count[1] += models.iter().map(|g| g.faces.len()).sum::<usize>();
                 if layer == 0 {
@@ -361,7 +501,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, [1313, 37764, 88, 3028, 1933]);
+        assert_eq!(count, [1313, 37764, 88, 3028, 1933, 7376]);
         Ok(())
     }
 }
