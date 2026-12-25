@@ -297,34 +297,43 @@ impl<'a> Bank<'a> {
             samples,
         })
     }
+    /// How loud all of it is.
+    pub(crate) fn volume(&self) -> u8 {
+        self.header[24]
+    }
+    /// The tones of a program, each behind the attributes of that.
+    pub(crate) fn tones(&self, program: u8) -> impl Iterator<Item = (&[u8], &[u8])> {
+        let program = usize::from(program);
+        let attributes = self
+            .header
+            .get(32 + 16 * program..48 + 16 * program)
+            .filter(|_| program < 128);
+        // (the tones of only the programs that have some are stored)
+        let used = |p: &usize| self.header[32 + 16 * p] != 0;
+        attributes.into_iter().flat_map(move |attributes| {
+            let block = 32 + 128 * 16 + 512 * (0..program).filter(used).count();
+            (0..usize::from(attributes[0]).min(16)).map_while(move |i| {
+                let tone = self.header.get(block + 32 * i..block + 32 * i + 32)?;
+                Some((attributes, tone))
+            })
+        })
+    }
+    /// The number of a tone's sample, and the sample.
+    pub(crate) fn sample(&self, tone: &[u8]) -> Option<(usize, &[u8])> {
+        let id = word(tone, 22)?.checked_sub(1)?;
+        Some((id, &self.body[self.samples.get(id)?.clone()]))
+    }
     /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo.
     pub fn play(&self, program: u8, note: u8, rate: u32) -> Vec<f32> {
         let mut out = vec![];
-        let program = usize::from(program);
-        let Some(attributes) = self
-            .header
-            .get(32 + 16 * program..48 + 16 * program)
-            .filter(|_| program < 128)
-        else {
-            return out;
-        };
-        // (the tones of only the programs that have some are stored)
-        let used = |p: &usize| self.header[32 + 16 * p] != 0;
-        let block = 32 + 128 * 16 + 512 * (0..program).filter(used).count();
-        for i in 0..usize::from(attributes[0]).min(16) {
-            let Some(tone) = self.header.get(block + 32 * i..block + 32 * i + 32) else {
-                break;
-            };
+        for (attributes, tone) in self.tones(program) {
             if !(tone[6]..=tone[7]).contains(&note) {
                 continue;
             }
-            let Some(range) = word(tone, 22)
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|n| self.samples.get(n))
-            else {
+            let Some((_, data)) = self.sample(tone) else {
                 continue;
             };
-            let pcm = media::spu(&self.body[range.clone()]);
+            let pcm = media::spu(data);
             let sixteenths = 16 * (i32::from(note) - i32::from(tone[4])) + i32::from(tone[5] >> 3);
             let pitch = (sixteenths as f64 / 192. * std::f64::consts::LN_2).exp();
             // (the SPU's own steps)
@@ -333,12 +342,8 @@ impl<'a> Bank<'a> {
                 .iter()
                 .fold(1., |v, &x| v * f32::from(x) / 127.);
             let mut sides = [volume; 2];
-            for pan in [tone[3], attributes[4]] {
-                if pan < 64 {
-                    sides[1] *= f32::from(pan) / 63.;
-                } else {
-                    sides[0] *= f32::from(127 - pan.min(127)) / 63.;
-                }
+            for by in [tone[3], attributes[4]] {
+                pan(&mut sides, by);
             }
             let sides = sides.map(|v| v * v / 32768.);
             let mut envelope = Envelope::new(
@@ -373,6 +378,14 @@ impl<'a> Bank<'a> {
         out
     }
 }
+/// Move a sound to a side.
+pub(crate) fn pan(sides: &mut [f32; 2], pan: u8) {
+    if pan < 64 {
+        sides[1] *= f32::from(pan) / 63.;
+    } else {
+        sides[0] *= f32::from(127 - pan.min(127)) / 63.;
+    }
+}
 /// The SPU's four-point Gaussian interpolation, by the cubic B-spline that it follows closely.
 fn smooth(pcm: &[i16], at: f64) -> f32 {
     let (i, t) = (at as isize, at.fract() as f32);
@@ -382,23 +395,29 @@ fn smooth(pcm: &[i16], at: f64) -> f32 {
             .and_then(|k| pcm.get(k))
             .map_or(0., |&v| f32::from(v))
     };
+    let by = weights(t);
+    p(-1) * by[0] + p(0) * by[1] + p(1) * by[2] + p(2) * by[3]
+}
+/// How much of the sample before, of the one here and of the next two is heard between them.
+pub(crate) fn weights(t: f32) -> [f32; 4] {
     let u = 1. - t;
-    (p(-1) * u * u * u
-        + p(0) * (4. - 6. * t * t + 3. * t * t * t)
-        + p(1) * (4. - 6. * u * u + 3. * u * u * u)
-        + p(2) * t * t * t)
-        / 6.
+    [
+        u * u * u / 6.,
+        (4. - 6. * t * t + 3. * t * t * t) / 6.,
+        (4. - 6. * u * u + 3. * u * u * u) / 6.,
+        t * t * t / 6.,
+    ]
 }
 
-/// The SPU's volume envelope, one step a sample at 44.1 kHz, until the key is let go.
-struct Envelope {
+/// The SPU's volume envelope, one step a sample at 44.1 kHz.
+pub(crate) struct Envelope {
     rates: [u16; 2],
     phase: u8,
     level: i32,
     wait: u32,
 }
 impl Envelope {
-    fn new(low: u16, high: u16) -> Self {
+    pub(crate) fn new(low: u16, high: u16) -> Self {
         Self {
             rates: [low, high],
             phase: 0,
@@ -406,7 +425,14 @@ impl Envelope {
             wait: 0,
         }
     }
-    fn tick(&mut self) -> i16 {
+    /// The key is let go.
+    pub(crate) fn let_go(&mut self) {
+        (self.phase, self.wait) = (3, 0);
+    }
+    pub(crate) fn silent(&self) -> bool {
+        self.phase == 3 && self.level == 0
+    }
+    pub(crate) fn tick(&mut self) -> i16 {
         if self.wait > 0 {
             self.wait -= 1;
             return self.level as i16;
@@ -416,6 +442,7 @@ impl Envelope {
         let (shift, step, curved) = match self.phase {
             0 => (low >> 10 & 31, 7 - (low >> 8 & 3), low & 0x8000 != 0),
             1 => (low >> 4 & 15, -8, true),
+            3 => (high & 31, -8, high & 0x20 != 0),
             _ if high & 0x4000 != 0 => (high >> 8 & 31, (high >> 6 & 3) - 8, high & 0x8000 != 0),
             _ => (high >> 8 & 31, 7 - (high >> 6 & 3), high & 0x8000 != 0),
         };

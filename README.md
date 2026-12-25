@@ -5,7 +5,7 @@ Extract resources from your own PlayStation Tobal 2 disc and inspect them in an 
 ## OpenKumite match pack
 
 The portable Rust API `play::extract` reads your local
-SLPM-86033 disc and writes 1,910 files, plus the opening speech in
+SLPM-86033 disc and writes 1,911 files, plus the opening speech in
 `parts/prologue.txt` when detected on the English v1.01b disc. The catalog in `parts/roster.bin`
 maps the roster to the disc's names, 215 battle meshes and 200 move banks.
 The pack also includes the common and Quest action banks, the HUD, title and
@@ -21,6 +21,8 @@ The 1 KiB file `parts/reactions.bin` maps grounded hits to shared motion IDs.
 and 70 kinds of strikes. `parts/fonts.bin` has the letters of the game's own messages.
 `sound/tables.bin` says which effect, voice or step belongs to which command of a move
 and which song to which arena. The sound banks are next to it.
+`raw/0933.bin` has the short music of the menus and of the end of a match as notes, and `score::Player` plays them with
+the instruments of the common bank.
 For the scene after a match there are the finer meshes of 12 fighters, what they say in `raw/1271.bin` and on,
 the poses 13 fighters win with in records 909 to 921,
 and in record 674 those the creatures win and everybody loses with.
@@ -95,7 +97,7 @@ The following counts come from the tested disc. Slots, bundles and distinct figh
 
 | Moves | 215 GLB files, one for each battle model, with every move of its fighter. |
 
-**Preview limits.** The still previews of fighters use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned there, but not in the moves. Stage chunks may be incomplete. Arena faces with unresolved textures use gray shading. Palette pairing for separate character uploads uses recorded order. There is no battle effect or music sequence playback engine yet.
+**Preview limits.** The still previews of fighters use untextured geometry and an estimated neutral pose. Attachments and nonhuman rigs can be misaligned there, but not in the moves. Stage chunks may be incomplete. Arena faces with unresolved textures use gray shading. Palette pairing for separate character uploads uses recorded order. There is no battle effect playback yet, and the gallery does not play the music sequences.
 
 ## Moves as GLB
 
