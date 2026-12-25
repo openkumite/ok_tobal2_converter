@@ -84,6 +84,8 @@ pub fn songs_from_disc(
     Ok(any)
 }
 
+/// Poses at the end of a match that fighters share, actions from 0x8c00 on: how they lose, and how creatures win.
+pub const POSES: usize = 674;
 /// The model of what Oliems throws.
 const BLADE: usize = 1087;
 
@@ -134,6 +136,7 @@ pub fn extract(
     let common = [
         (4usize, 0),
         (908, 2), // shared Quest actions in the 0x8e00 range
+        (POSES, 6),
         (1108, 0),
         (crate::quest::DIALOGUE, 0),
         (BLADE, 0),
@@ -207,7 +210,7 @@ pub fn extract(
                 // Models are a mesh, a coarser one for the shadow, and a texture.
                 // Shared actions have no fighter command table, only a directory
                 // and tracks.
-                if matches!(id, 4 | 908) && j == 0 {
+                if matches!(id, 4 | 908 | POSES) && j == 0 {
                     continue;
                 }
                 let name = format!("parts/{id:04}_{j:03}.bin");
@@ -337,10 +340,10 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 89);
+        assert_eq!(reads, 593 + 90);
         assert_eq!(
             files.len(),
-            1216 + 92 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
+            1216 + 94 + 2 * 215 + usize::from(crate::quest::prologue(&exe).is_some())
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
@@ -349,7 +352,7 @@ mod tests {
                 demo_arenas.contains(&id)
             );
         }
-        for id in [4, 908] {
+        for id in [4, 908, POSES] {
             assert!(!files.contains(&format!("parts/{id:04}_000.bin")));
         }
         Ok(())
