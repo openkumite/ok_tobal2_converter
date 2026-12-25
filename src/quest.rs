@@ -280,6 +280,14 @@ pub enum Event {
     Opponent { slot: Option<u8>, at: [i32; 2] },
     /// A door to another map.
     Door { at: [i32; 2] },
+    /// A flame, `size` wide, or a ring of sparks that go up, which has no size of its own. `sprite` counts on the sheet
+    /// of the effects.
+    Light {
+        at: [i32; 2],
+        height: i32,
+        size: Option<i32>,
+        sprite: u8,
+    },
 }
 impl Floor<'_> {
     /// The list of commands behind the tiles. Each begins with 1 and its kind; fields with a number of values follow up
@@ -294,7 +302,7 @@ impl Floor<'_> {
         let mut events = Vec::new();
         while words.next() == Some(1) {
             let kind = words.next();
-            let (mut at, mut value) = (None, 0);
+            let (mut at, mut value, mut height, mut sprite) = (None, 0, 0, 0);
             loop {
                 let Some(field) = words.next() else {
                     return events;
@@ -313,6 +321,9 @@ impl Floor<'_> {
                     };
                     *value = word;
                 }
+                if field == 2 {
+                    height = values[1];
+                }
                 match field {
                     // (the middle of the first tile is at -16 tiles, 0x800862e8)
                     2 | 3 => {
@@ -321,6 +332,7 @@ impl Floor<'_> {
                         )
                     }
                     6 => value = values[0],
+                    12 => sprite = values[0],
                     _ => {}
                 }
             }
@@ -330,6 +342,19 @@ impl Floor<'_> {
                     at,
                 }),
                 (Some(8), Some(at)) => events.push(Event::Door { at }),
+                // (0x8008f4b8 and 0x8008f618)
+                (Some(11), Some(at)) => events.push(Event::Light {
+                    at,
+                    height,
+                    size: Some(value),
+                    sprite: sprite as u8,
+                }),
+                (Some(12), Some(at)) => events.push(Event::Light {
+                    at,
+                    height,
+                    size: None,
+                    sprite: value as u8,
+                }),
                 _ => {}
             }
         }
@@ -396,6 +421,8 @@ mod tests {
         ];
         let mut words = opponent.to_vec();
         words.extend(door);
+        words.extend([1, 11, 2, 4096, 1500, 0, 6, 307, 12, 58, 0]);
+        words.extend([1, 12, 2, 0, 0, 4096, 6, 54, 0]);
         words.extend([0, 0x0224_0006]);
         let expected = [
             Event::Opponent {
@@ -404,6 +431,18 @@ mod tests {
             },
             Event::Door {
                 at: [59392, 9 * TILE],
+            },
+            Event::Light {
+                at: [17 * TILE, 16 * TILE],
+                height: 1500,
+                size: Some(307),
+                sprite: 58,
+            },
+            Event::Light {
+                at: [16 * TILE, 17 * TILE],
+                height: 0,
+                size: None,
+                sprite: 54,
             },
         ];
         assert_eq!(floor(&words), expected);
