@@ -596,6 +596,7 @@ dependencies = [
  "flate2",
  "glam",
  "image",
+ "miniz_oxide 0.9.1",
  "ok_converter_common",
  "serde_json",
  "sha2",

@@ -9,6 +9,8 @@ pub struct Vertex {
     pub position: [i32; 3],
     /// Actor-local normal in signed 12-bit fixed point.
     pub normal: Option<[i32; 3]>,
+    /// Which normal of a fighter model that is.
+    pub lit: Option<usize>,
     /// Smooth fighter packets store one RGB word per vertex.
     pub color: Option<[u8; 3]>,
 }
@@ -18,6 +20,8 @@ pub struct Face<'a> {
     corners: [usize; 4],
     pub opcode: u8,
     pub normal: Option<[i32; 3]>,
+    /// Which normal of a fighter model that is.
+    pub lit: Option<usize>,
     /// Per-corner modulation from a stage packet.
     pub shades: [Option<[u8; 3]>; 4],
     /// Flat fighter packets select one entry from the current color group.
@@ -92,6 +96,28 @@ pub struct Shape {
     /// Where its vertices are in each shape, from the closed hand on.
     pub keys: Vec<Vec<[i32; 3]>>,
 }
+/// The head of a close-up model, whose vertices and normals another record moves ([`crate::face`]).
+pub struct Talk {
+    pub points: std::ops::Range<usize>,
+    pub normals: std::ops::Range<usize>,
+}
+/// The part of a fighter model that talks (0x800724e0).
+pub fn talk(b: &[u8]) -> Option<Talk> {
+    let b = b.get(dword(b, 4)?..)?;
+    let row = record(b, 7)?.get(8 + 2 * 44..)?;
+    let part = |count: usize, first: usize| {
+        let (count, first) = (dword(row, count)?, dword(row, first)? / 8);
+        Some(first..first.checked_add(count)?)
+    };
+    (dword(row, 0)? > 0)
+        .then(|| {
+            Some(Talk {
+                points: part(4, 12)?,
+                normals: part(8, 16)?,
+            })
+        })
+        .flatten()
+}
 /// The most a part can be changed.
 pub const OPEN: u8 = 31;
 impl Shape {
@@ -105,7 +131,7 @@ impl Shape {
             .map(move |(a, b)| std::array::from_fn(|i| a[i] as f32 + (b[i] - a[i]) as f32 * part))
     }
 }
-/// The parts of a fighter model that change their shape. Faces that talk are not among them.
+/// The parts of a fighter model that change their shape. Of a face that talks see [`talk`].
 pub fn shapes(b: &[u8]) -> Vec<Shape> {
     let Some((b, rows)) = dword(b, 4)
         .and_then(|at| b.get(at..))
@@ -316,6 +342,7 @@ impl<'a> Geometry<'a> {
                                 (raw >> 22) * 8,
                             ],
                             normal: None,
+                            lit: None,
                             color: None,
                         });
                     }
@@ -333,6 +360,7 @@ impl<'a> Geometry<'a> {
                         self.vertices.push(Vertex {
                             bone,
                             position: [x, y, z],
+                            lit: (op == 2 && fighter).then_some((normals - stop) / 8),
                             normal: if op == 2 && fighter {
                                 let normal = triple(b.get(..dword(b, 0)?)?, normals);
                                 normals = normals.checked_add(8)?;
@@ -385,6 +413,8 @@ impl<'a> Geometry<'a> {
                         self.faces.push(Face {
                             corners: face,
                             opcode: op as u8,
+                            lit: (fighter && (24..=29).contains(&op))
+                                .then(|| (normals - stop) / 8 + usize::from(b[f + 4])),
                             normal: if fighter && (24..=29).contains(&op) {
                                 triple(
                                     b.get(..dword(b, 0)?)?,

@@ -6,6 +6,7 @@ pub mod backdrop;
 pub mod blocks;
 pub mod bodies;
 pub mod cpu;
+pub mod face;
 pub mod font;
 pub mod geometry;
 pub mod items;

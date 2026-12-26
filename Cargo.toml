@@ -21,6 +21,7 @@ rig = ["dep:glam"]
 
 [dependencies]
 anyhow = "1"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 glam = { version = "0.34", optional = true, default-features = false, features = ["libm"] }
 ok_converter_common = { optional = true, git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc", "psx"] }
 serde_json = { version = "1", optional = true }
