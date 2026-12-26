@@ -245,7 +245,7 @@ pub fn songs(tables: &Tables) -> Vec<usize> {
     let mut songs: Vec<_> = crate::replay::BATTLE_ARENAS
         .iter()
         .filter_map(|&a| tables.arena_song(a))
-        .chain([0, 14, 18, CHOCOBO])
+        .chain([0, 14, 18, crate::staff::SONG, CHOCOBO])
         .chain(DANCES.map(|d| d.1))
         .collect();
     songs.sort_unstable();
@@ -648,7 +648,7 @@ mod tests {
         for arena in crate::replay::BATTLE_ARENAS {
             assert!(tables.arena_song(arena).is_some(), "arena {arena}");
         }
-        assert_eq!(songs(&tables).len(), 20);
+        assert_eq!(songs(&tables).len(), 21);
         // Each dance is an action of the record with the fighter's poses.
         for slot in 0..10 {
             let (action, song) = dance(slot).context("no dance")?;

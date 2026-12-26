@@ -117,6 +117,7 @@ pub fn extract(
         }
     }
     write(crate::font::FILE, &crate::font::extract(exe)?)?;
+    write(crate::staff::FILE, &crate::staff::extract(exe)?)?;
     write(crate::bodies::FILE, &crate::bodies::extract(exe)?)?;
     write(crate::reaction::FILE, &crate::reaction::extract(exe)?)?;
     write(crate::cpu::FILE, &crate::cpu::extract(exe)?)?;
@@ -154,6 +155,9 @@ pub fn extract(
         (crate::items::RECORD, 0),
         (crate::shots::RECORD, 0),
         (crate::score::RECORD, 11),
+        (crate::staff::RECORD, 0),
+        (crate::staff::LETTERS, 0),
+        (crate::staff::PROLOGUE, 0),
     ];
     for (id, kind) in common
         .into_iter()
@@ -198,6 +202,15 @@ pub fn extract(
                 demo.pads()?;
             }
             write(crate::replay::FILE, &data)?;
+        } else if id == crate::staff::RECORD {
+            crate::staff::Roll::read(&crate::staff::extract(exe)?, &data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        } else if id == crate::staff::LETTERS {
+            crate::staff::letters(&data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
+        } else if id == crate::staff::PROLOGUE {
+            crate::staff::prologue(&data)?;
+            write(&format!("raw/{id:04}.bin"), &data)?;
         } else if id == crate::score::RECORD {
             crate::score::check(&data)?;
             write(&format!("raw/{id:04}.bin"), &data)?;
@@ -385,7 +398,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 90 + 24 + 48 + 13 + 1 + 80);
+        assert_eq!(reads, 593 + 90 + 24 + 48 + 13 + 1 + 80 + 3);
         assert_eq!(
             files.len(),
             1216 + 94
@@ -397,6 +410,8 @@ mod tests {
                 + usize::from(crate::quest::prologue(&exe).is_some())
                 // (seven of the second costume differ)
                 + 40 + 7
+                // (the staff, the letters, where these are and the prologue)
+                + 4
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
