@@ -268,6 +268,8 @@ pub struct Tile {
     pub turn: u8,
     /// Rooms count from two, corridors are one.
     pub area: u8,
+    /// How much higher all of it is, its walls too (0x80087614).
+    pub rise: i32,
 }
 /// A point of a tile mesh after quarter turns about the middle of the tile
 /// (0x8008b3c8). A wall mesh stands at -z, so wall `i` is turned `i` times.
@@ -453,6 +455,7 @@ impl Floor<'_> {
                 walls: [c[1], c[2], c[3], c[4]],
                 turn: c[15] >> 6,
                 area: c[15] & 63,
+                rise: i32::from(c[16].cast_signed()) * 1024,
             })
     }
 }
@@ -635,7 +638,7 @@ mod tests {
             scene[i..i + 4].copy_from_slice(&w.to_le_bytes());
         }
         scene[280..285].copy_from_slice(&[5, 0, 180, 0, 7]);
-        scene[295] = 0x82;
+        (scene[295], scene[296]) = (0x82, 254);
         let s = Scene::read(&scene).unwrap();
         let tile = Tile {
             x: 0,
@@ -644,6 +647,7 @@ mod tests {
             walls: [0, 180, 0, 7],
             turn: 2,
             area: 2,
+            rise: -2048,
         };
         assert_eq!(s.floors[0].tiles().collect::<Vec<_>>(), [tile]);
         scene[152] = 2;
@@ -738,6 +742,7 @@ mod tests {
     fn read_rooms() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var("OK_TOBAL2_EXPORT")?);
         let mut count = [0usize; 6];
+        let mut raised = vec![];
         for id in 0..COUNT {
             let [tex, geo, map] = records(id)
                 .unwrap()
@@ -748,6 +753,14 @@ mod tests {
             if dword(textures, 0) != Some(0) {
                 ram.upload(textures)
                     .with_context(|| format!("scene {id}"))?;
+            }
+            if room
+                .floors
+                .iter()
+                .flat_map(Floor::tiles)
+                .any(|t| t.rise != 0)
+            {
+                raised.push(id);
             }
             for layer in 0..2 {
                 let models = tile_meshes(&geo, layer)
@@ -780,6 +793,7 @@ mod tests {
             }
         }
         assert_eq!(count, [1313, 37764, 88, 3028, 1933, 7376]);
+        assert_eq!(raised, [3, 7, 24, 34, 36, 39]);
         Ok(())
     }
 }
