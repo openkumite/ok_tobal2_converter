@@ -246,10 +246,27 @@ pub fn songs(tables: &Tables) -> Vec<usize> {
         .iter()
         .filter_map(|&a| tables.arena_song(a))
         .chain([0, 14, 18, CHOCOBO])
+        .chain(DANCES.map(|d| d.1))
         .collect();
     songs.sort_unstable();
     songs.dedup();
     songs
+}
+/// The action one of the ten dances after a match if asked for, and its song (0x800c47e8 and 0x80013b44 of SLPM-86033).
+const DANCES: [(u16, usize); 10] = [
+    (0x9001, 21),
+    (0x9401, 21),
+    (0x9601, 21),
+    (0x9201, 20),
+    (0x9801, 22),
+    (0x9a01, 20),
+    (0x9c01, 20),
+    (0xa601, 21),
+    (0x9e01, 20),
+    (0xa001, 22),
+];
+pub fn dance(slot: usize) -> Option<(u16, usize)> {
+    DANCES.get(crate::roster::disc_id(slot)).copied()
 }
 pub fn song_file(song: usize) -> String {
     format!("music/{song:02}.xa")
@@ -631,7 +648,15 @@ mod tests {
         for arena in crate::replay::BATTLE_ARENAS {
             assert!(tables.arena_song(arena).is_some(), "arena {arena}");
         }
-        assert_eq!(songs(&tables).len(), 17);
+        assert_eq!(songs(&tables).len(), 20);
+        // Each dance is an action of the record with the fighter's poses.
+        for slot in 0..10 {
+            let (action, song) = dance(slot).context("no dance")?;
+            assert!(tables.song(song).is_some());
+            let record = crate::roster::victory(slot).context("no poses")?;
+            let bytes = std::fs::read(root.join(format!("raw/{record:04}.bin")))?;
+            assert_eq!(bytes[24..26], (action & !1).to_le_bytes(), "{slot}");
+        }
         Ok(())
     }
 }
