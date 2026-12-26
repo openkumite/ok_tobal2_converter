@@ -84,6 +84,35 @@ pub fn songs_from_disc(
     Ok(any)
 }
 
+/// The movies, each as `movie::pictures_file` and `movie::sound_file`.
+#[cfg(feature = "disc")]
+pub fn movies_from_disc(
+    disc: &ok_converter_common::disc::Disc,
+    mut write: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<()> {
+    use crate::movie::{self, NAMES};
+    const CHUNK: usize = 2048;
+    let mut iso = ok_converter_common::disc::Iso::open(disc.data()?)?;
+    for (id, name) in NAMES.iter().enumerate() {
+        let file = format!("{name}.STR");
+        let (lba, bytes) = iso.find(&file).with_context(|| format!("Missing {file}"))?;
+        let end = bytes as usize / 2048;
+        let mut movie = movie::Reader::default();
+        for from in (0..end).step_by(CHUNK) {
+            let raw = iso.raw(u64::from(lba) + from as u64, CHUNK.min(end - from) as u64)?;
+            for sector in raw.as_chunks::<2352>().0 {
+                movie.push(sector).with_context(|| file.clone())?;
+            }
+        }
+        let (pictures, sound) = movie.finish().with_context(|| file.clone())?;
+        write(&movie::pictures_file(id), &pictures)?;
+        if !sound.is_empty() {
+            write(&movie::sound_file(id), &sound)?;
+        }
+    }
+    Ok(())
+}
+
 /// Poses at the end of a match that fighters share, actions from 0x8c00 on: how they lose, and how creatures win.
 pub const POSES: usize = 674;
 /// The model of what Oliems throws.
