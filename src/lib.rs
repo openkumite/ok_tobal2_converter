@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod items;
 pub mod media;
 pub mod motion;
+pub mod movie;
 pub mod play;
 pub mod quest;
 pub mod reaction;
