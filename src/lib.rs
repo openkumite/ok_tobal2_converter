@@ -24,6 +24,7 @@ pub mod rules;
 pub mod score;
 pub mod shots;
 pub mod sound;
+pub mod staff;
 pub mod texture;
 
 pub mod vram;
