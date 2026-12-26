@@ -117,6 +117,9 @@ pub enum Cue {
     Event(u8),
     /// [`Tables::voice`]
     Voice(u8),
+    /// An effect that goes on until [`Cue::Hush`], or until the one who makes it is struck or thrown.
+    Cry(u16),
+    Hush,
 }
 
 #[derive(Clone, Copy)]
@@ -235,7 +238,9 @@ impl<'a> Tables<'a> {
             .filter_map(|line| {
                 let value = word(line, 4).map_or(0, |v| v as u16);
                 let cue = match line[0] {
-                    0x80 | 0xbb => Cue::Effect(value),
+                    0x80 => Cue::Effect(value),
+                    0xbb => Cue::Cry(value),
+                    0xba => Cue::Hush,
                     0x88 => Cue::Event(line[1]),
                     0xbc if value >= 1000 => Cue::Voice((value - 1000) as u8),
                     _ => return None,
@@ -351,21 +356,27 @@ impl<'a> Bank<'a> {
     }
     /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo.
     pub fn play(&self, program: u8, note: u8, rate: u32) -> Vec<f32> {
-        let mut out = self.mix(program, note, rate, false);
+        let mut out = self.mix(program, note, rate, false, 0);
+        cut(&mut out);
+        out
+    }
+    /// The same, but what repeats does so for so many seconds.
+    pub fn hold(&self, program: u8, note: u8, rate: u32, seconds: u32) -> Vec<f32> {
+        let mut out = self.mix(program, note, rate, false, seconds);
         cut(&mut out);
         out
     }
     /// What is heard of it afterwards.
     pub fn echo(&self, program: u8, note: u8) -> Echoing {
         Echoing {
-            pcm: self.mix(program, note, 44_100, true),
+            pcm: self.mix(program, note, 44_100, true, 0),
             at: 0,
             quiet: 0,
             hall: Default::default(),
         }
     }
     /// The same, not yet cut to what can be heard: all of its tones, or those that have an echo.
-    fn mix(&self, program: u8, note: u8, rate: u32, echoes: bool) -> Vec<f32> {
+    fn mix(&self, program: u8, note: u8, rate: u32, echoes: bool, seconds: u32) -> Vec<f32> {
         let mut out = vec![];
         for (attributes, tone) in self.tones(program) {
             if !(tone[6]..=tone[7]).contains(&note) || echoes && tone[1] & 4 == 0 {
@@ -374,11 +385,17 @@ impl<'a> Bank<'a> {
             let Some((_, data)) = self.sample(tone) else {
                 continue;
             };
-            let pcm = media::spu(data);
+            let mut pcm = media::spu(data);
             let sixteenths = 16 * (i32::from(note) - i32::from(tone[4])) + i32::from(tone[5] >> 3);
             let pitch = (sixteenths as f64 / 192. * std::f64::consts::LN_2).exp();
             // (the SPU's own steps)
             let pitch = (pitch * 4096.).round().min(16383.) / 4096.;
+            if let Some(from) = repeats(data).filter(|&from| from < pcm.len()) {
+                let round = pcm[from..].to_vec();
+                let long = (f64::from(seconds) * 44100. * pitch) as usize;
+                let more = long.saturating_sub(pcm.len());
+                pcm.extend(round.iter().cycle().take(more));
+            }
             let volume = [self.header[24], attributes[1], tone[2]]
                 .iter()
                 .fold(1., |v, &x| v * f32::from(x) / 127.);
@@ -415,6 +432,13 @@ impl<'a> Bank<'a> {
         }
         out
     }
+}
+/// Where a sample goes on at its end, if it does. The others end in a block of their own that is silent.
+fn repeats(data: &[u8]) -> Option<usize> {
+    let blocks = data.as_chunks::<16>().0;
+    let end = blocks.iter().position(|b| b[1] & 1 != 0)?;
+    let from = blocks[..=end].iter().rposition(|b| b[1] & 4 != 0);
+    (blocks[end][1] & 2 != 0).then_some(28 * from.unwrap_or(0))
 }
 fn cut(pcm: &mut [f32]) {
     pcm.iter_mut().for_each(|v| *v = v.clamp(-1., 1.));
@@ -596,7 +620,7 @@ mod tests {
     fn scripts_give_their_sounds_and_broken_ones_end() -> Result<()> {
         let mut data = blank();
         put(&mut data, 5, 4, &[2]);
-        for (op, n) in [(0x80, 2), (0x88, 1), (0xbc, 2)] {
+        for (op, n) in [(0x80, 2), (0x88, 1), (0xbc, 2), (0xbb, 2), (0xba, 2)] {
             put(&mut data, 6, op - LOW, &[n]);
         }
         let tables = Tables::read(&data)?;
@@ -604,10 +628,14 @@ mod tests {
         script.extend([0x80, 0, 9, 0xc0, 30, 0, 0, 0]);
         script.extend([0x88, 21, 11, 0x40]);
         script.extend([0xbc, 0, 12, 0xc0, 0xec, 3, 0, 0]);
+        script.extend([0xbb, 0, 16, 0xc0, 180, 0, 0, 0]);
+        script.extend([0xba, 0, 81, 0xc0, 180, 0, 0, 0]);
         let want = [
             (9, Cue::Effect(30)),
             (11, Cue::Event(21)),
             (12, Cue::Voice(4)),
+            (16, Cue::Cry(180)),
+            (81, Cue::Hush),
         ];
         assert_eq!(tables.cues(&script), want);
         script.extend([0, 0, 0, 0, 0x80, 0, 9, 0xc0, 30, 0, 0, 0]);
@@ -687,6 +715,15 @@ mod tests {
         assert!(bank.play(0, 73, 44100).is_empty());
         assert!(bank.play(1, 60, 44100).is_empty());
         assert!(bank.play(200, 60, 44100).is_empty());
+        // One that ends in a loop goes on from its mark for as long as it is held.
+        assert_eq!(bank.hold(0, 60, 44100, 1).len(), 2 * 84);
+        let mut round = body.clone();
+        (round[17], round[33]) = (6, 3);
+        let bank = Bank::read(&header, &round)?;
+        assert_eq!(bank.play(0, 60, 44100).len(), 2 * 84);
+        assert_eq!(bank.hold(0, 60, 44100, 1).len(), 2 * 44100);
+        assert_eq!(repeats(&round), Some(28));
+        let bank = Bank::read(&header, &body)?;
         // Only a marked tone has an echo, which goes on behind it.
         let mut none = bank.echo(0, 60);
         assert!(none.go_on(1));
