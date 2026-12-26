@@ -24,61 +24,75 @@ const HALF: [f32; 10] = [
 ];
 const STEPS: usize = 2 * HALF.len();
 
+/// The last [`STEPS`] of something, twice, so that they are always there in one piece, the oldest first.
+#[derive(Clone, Copy)]
+struct Past([[f32; 2]; 2 * STEPS]);
+impl Past {
+    fn put(&mut self, next: usize, v: [f32; 2]) {
+        self.0[next] = v;
+        self.0[next + STEPS] = v;
+    }
+    /// The filter over all of them, once the newest is at `next`.
+    fn filter(&self, next: usize) -> [f32; 2] {
+        let past: &[[f32; 2]; STEPS] = self.0[next + 1..][..STEPS].try_into().unwrap();
+        let mut sum = [0.; 2];
+        for (i, by) in HALF.iter().enumerate() {
+            let (a, b) = (past[i], past[STEPS - 1 - i]);
+            sum[0] += (a[0] + b[0]) * by;
+            sum[1] += (a[1] + b[1]) * by;
+        }
+        sum.map(|v| v / 32768.)
+    }
+    /// The one in the middle, from the newer half.
+    fn middle(&self, next: usize) -> [f32; 2] {
+        self.0[next + STEPS / 2 + 1]
+    }
+}
+
 /// Goes on one sample of both sides at 44.1 kHz at a time.
 pub struct Echo {
     memory: Vec<f32>,
     at: usize,
     /// What went in last, every other sample apart, and what came out.
-    heard: [[[f32; 2]; STEPS]; 2],
-    said: [[f32; 2]; STEPS],
+    heard: [Past; 2],
+    said: Past,
     next: usize,
     odd: bool,
 }
 impl Default for Echo {
     fn default() -> Self {
+        let past = Past([[0.; 2]; 2 * STEPS]);
         Self {
             memory: vec![0.; LONG],
             at: 0,
-            heard: [[[0.; 2]; STEPS]; 2],
-            said: [[0.; 2]; STEPS],
+            heard: [past; 2],
+            said: past,
             next: 0,
             odd: false,
         }
     }
 }
-/// The filter over a ring whose oldest entry is at `next`.
-fn filter(ring: &[[f32; 2]; STEPS], next: usize) -> [f32; 2] {
-    let mut sum = [0.; 2];
-    for (i, by) in HALF.iter().chain(HALF.iter().rev()).enumerate() {
-        let v = ring[(next + i) % STEPS];
-        sum[0] += v[0] * by;
-        sum[1] += v[1] * by;
-    }
-    sum.map(|v| v / 32768.)
-}
 impl Echo {
     pub fn step(&mut self, sides: [f32; 2]) -> [f32; 2] {
-        let out = if self.odd {
-            self.heard[1][self.next] = sides;
-            self.next = (self.next + 1) % STEPS;
-            self.said[(self.next + STEPS / 2) % STEPS]
-        } else {
-            self.heard[0][self.next] = sides;
-            let next = (self.next + 1) % STEPS;
-            let (outer, middle) = (
-                filter(&self.heard[0], next),
-                self.heard[1][(self.next + STEPS / 2) % STEPS],
-            );
-            let heard = [0, 1].map(|i| outer[i] + middle[i] / 2.);
-            self.said[self.next] = self.room(heard);
-            // (twice as loud, as every other sample between them is silent)
-            filter(&self.said, next).map(|v| 2. * v)
-        };
         self.odd ^= true;
-        out
+        let now = self.next;
+        if !self.odd {
+            self.heard[1].put(now, sides);
+            self.next = (now + 1) % STEPS;
+            return self.said.middle(now);
+        }
+        self.heard[0].put(now, sides);
+        // (of those between them the newest is one place behind)
+        let (outer, middle) = (self.heard[0].filter(now), self.heard[1].0[now + STEPS / 2]);
+        let heard = [0, 1].map(|i| outer[i] + middle[i] / 2.);
+        let said = self.room(heard);
+        self.said.put(now, said);
+        // (twice as loud, as every other sample between them is silent)
+        self.said.filter(now).map(|v| 2. * v)
     }
     fn place(&self, offset: usize) -> usize {
-        (self.at + offset) % LONG
+        let at = self.at + offset;
+        if at < LONG { at } else { at - LONG }
     }
     fn room(&mut self, heard: [f32; 2]) -> [f32; 2] {
         let out = [0, 1].map(|i| {
@@ -101,7 +115,7 @@ impl Echo {
                 v * by + old
             })
         });
-        self.at = (self.at + 1) % LONG;
+        self.at = self.place(1);
         out
     }
 }

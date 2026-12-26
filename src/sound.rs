@@ -349,36 +349,20 @@ impl<'a> Bank<'a> {
         let id = word(tone, 22)?.checked_sub(1)?;
         Some((id, &self.body[self.samples.get(id)?.clone()]))
     }
-    /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo. `echo` is
-    /// how loud that is, and makes the sound longer.
-    pub fn play(&self, program: u8, note: u8, rate: u32, echo: f32) -> Vec<f32> {
+    /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo.
+    pub fn play(&self, program: u8, note: u8, rate: u32) -> Vec<f32> {
         let mut out = self.mix(program, note, rate, false);
-        let mut wet = vec![];
-        if echo > 0. {
-            wet = self.mix(program, note, 44_100, true);
-        }
-        if !wet.is_empty() {
-            let mut hall = crate::echo::Echo::default();
-            // (after a second and a half nothing of it is left)
-            wet.resize(wet.len() + 2 * 66_150, 0.);
-            for v in wet.as_chunks_mut::<2>().0 {
-                *v = hall.step(*v);
-            }
-            let last = wet.iter().rposition(|v| v.abs() * echo > 1. / 16384.);
-            let last = last.unwrap_or(0) / 2;
-            let step = 44_100. / f64::from(rate);
-            let frames = (last as f64 / step) as usize;
-            out.resize(out.len().max(2 * frames), 0.);
-            for (i, v) in out.iter_mut().take(2 * frames).enumerate() {
-                let at = (i / 2) as f64 * step;
-                let (k, t) = (2 * at as usize + i % 2, at.fract() as f32);
-                *v += echo * (wet[k] * (1. - t) + wet[k + 2] * t);
-            }
-        }
-        for v in &mut out {
-            *v = v.clamp(-1., 1.);
-        }
+        cut(&mut out);
         out
+    }
+    /// What is heard of it afterwards.
+    pub fn echo(&self, program: u8, note: u8) -> Echoing {
+        Echoing {
+            pcm: self.mix(program, note, 44_100, true),
+            at: 0,
+            quiet: 0,
+            hall: Default::default(),
+        }
     }
     /// The same, not yet cut to what can be heard: all of its tones, or those that have an echo.
     fn mix(&self, program: u8, note: u8, rate: u32, echoes: bool) -> Vec<f32> {
@@ -430,6 +414,60 @@ impl<'a> Bank<'a> {
             }
         }
         out
+    }
+}
+fn cut(pcm: &mut [f32]) {
+    pcm.iter_mut().for_each(|v| *v = v.clamp(-1., 1.));
+}
+/// The echo of an effect, which takes longer to work out than the effect.
+pub struct Echoing {
+    pcm: Vec<f32>,
+    at: usize,
+    quiet: usize,
+    hall: crate::echo::Echo,
+}
+impl Echoing {
+    /// Go on for so many samples. Whether all of it is there.
+    pub fn go_on(&mut self, samples: usize) -> bool {
+        if self.pcm.is_empty() {
+            return true;
+        }
+        for _ in 0..samples {
+            // It is over once a tenth of a second of it cannot be heard any more.
+            if self.quiet > 4410 {
+                return true;
+            }
+            let heard = self.pcm.get(self.at..self.at + 2);
+            let sounds = heard.is_some();
+            let back = self.hall.step(heard.map_or([0.; 2], |v| [v[0], v[1]]));
+            if sounds {
+                self.pcm[self.at..self.at + 2].copy_from_slice(&back);
+            } else {
+                self.pcm.extend(back);
+                let silent = back.iter().all(|v| v.abs() < 1. / 1024.);
+                self.quiet = if silent { self.quiet + 1 } else { 0 };
+            }
+            self.at += 2;
+        }
+        false
+    }
+    /// Add what is there to the effect at a rate, so loud.
+    pub fn add(&self, effect: &mut Vec<f32>, rate: u32, loud: f32) {
+        let step = 44_100. / f64::from(rate);
+        let last = (self.at / 2).saturating_sub(self.quiet + 1);
+        let frames = (last as f64 / step) as usize;
+        effect.resize(effect.len().max(2 * frames), 0.);
+        for (i, sides) in effect.as_chunks_mut::<2>().0[..frames]
+            .iter_mut()
+            .enumerate()
+        {
+            let (k, t) = ((i as f64 * step) as usize, (i as f64 * step).fract() as f32);
+            for (side, v) in sides.iter_mut().enumerate() {
+                let near = [0, 2].map(|n| self.pcm[2 * k + side + n]);
+                *v += loud * (near[0] * (1. - t) + near[1] * t);
+            }
+        }
+        cut(effect);
     }
 }
 /// Move a sound to a side.
@@ -642,13 +680,26 @@ mod tests {
         }
         body[33] = 1;
         let bank = Bank::read(&header, &body)?;
-        assert_eq!(bank.play(0, 60, 44100, 0.).len(), 2 * 84);
-        let up = bank.play(0, 72, 44100, 0.);
+        assert_eq!(bank.play(0, 60, 44100).len(), 2 * 84);
+        let up = bank.play(0, 72, 44100);
         assert_eq!(up.len(), 2 * 42);
         assert!((up[40] - 4096. / 32768.).abs() < 0.01 && up[40] == up[41]);
-        assert!(bank.play(0, 73, 44100, 0.).is_empty());
-        assert!(bank.play(1, 60, 44100, 0.).is_empty());
-        assert!(bank.play(200, 60, 44100, 0.).is_empty());
+        assert!(bank.play(0, 73, 44100).is_empty());
+        assert!(bank.play(1, 60, 44100).is_empty());
+        assert!(bank.play(200, 60, 44100).is_empty());
+        // Only a marked tone has an echo, which goes on behind it.
+        let mut none = bank.echo(0, 60);
+        assert!(none.go_on(1));
+        let mut effect = up.clone();
+        none.add(&mut effect, 44100, 1.);
+        assert_eq!(effect, up);
+        let mut header = header.clone();
+        header[tone + 1] = 4;
+        let mut echo = Bank::read(&header, &body)?.echo(0, 60);
+        assert!(!echo.go_on(100));
+        while !echo.go_on(1000) {}
+        echo.add(&mut effect, 48000, 0.5);
+        assert!(effect.len() > 4000 && effect[4000..].iter().any(|v| v.abs() > 1. / 4096.));
         Ok(())
     }
 
@@ -678,7 +729,7 @@ mod tests {
         for id in 0..EFFECTS as u16 {
             let Some(e) = tables.effect(id) else { continue };
             let (header, body) = &files[&e.source];
-            let pcm = Bank::read(header, body)?.play(e.program, e.note, 48_000, 0.);
+            let pcm = Bank::read(header, body)?.play(e.program, e.note, 48_000);
             let peak = pcm.iter().fold(0f32, |m, v| m.max(v.abs()));
             let clipped = pcm.iter().filter(|v| v.abs() >= 1.).count();
             println!(
