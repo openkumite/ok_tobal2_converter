@@ -85,7 +85,12 @@ impl<'a> Tables<'a> {
             }
         }
         for level in 0..3 {
-            ensure!(t.odds(level, RUNGS - 1).is_some(), "bad CPU odds");
+            ensure!(
+                t.odds(level, RUNGS - 1)
+                    .and(t.training_odds(level))
+                    .is_some(),
+                "bad CPU odds"
+            );
         }
         Ok(t)
     }
@@ -150,6 +155,12 @@ impl<'a> Tables<'a> {
     pub fn odds(&self, level: usize, rung: usize) -> Option<[u8; ODDS]> {
         let table = self.word(LEVELS + 4 * level.min(2))?;
         self.bytes(table + ODDS * rung.min(RUNGS - 1))
+    }
+    /// The odds in training. It counts as round 0 of a tournament, so the game reads what stands before the first
+    /// round's (0x8003f13c).
+    pub fn training_odds(&self, level: usize) -> Option<[u8; ODDS]> {
+        let table = self.word(LEVELS + 4 * level.min(2))?;
+        self.bytes(table.checked_sub(ODDS)?)
     }
     /// The odds of a quest's opponent, by a number of 10.
     pub fn quest_odds(&self, n: usize) -> Option<[u8; ODDS]> {
@@ -230,6 +241,18 @@ mod tests {
         assert_eq!(
             Tables::read(&data)?.script(0, 0).as_deref(),
             Some(&want[..])
+        );
+        Ok(())
+    }
+    #[test]
+    fn training_reads_what_stands_before_the_first_round() -> Result<()> {
+        let mut data = blank(&[0xff]);
+        let row = std::array::from_fn(|i| i as u8 + 1);
+        put(&mut data, 0x800c_814c - ODDS, &row);
+        let t = Tables::read(&data)?;
+        assert_eq!(
+            (t.training_odds(1), t.odds(1, 0)),
+            (Some(row), Some([0; ODDS]))
         );
         Ok(())
     }
