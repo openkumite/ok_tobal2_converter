@@ -20,9 +20,12 @@ const STEPS: usize = 127;
 const FIGHTERS: usize = crate::roster::PLAYABLE + 1;
 const LOW: usize = 128;
 const HIGH: usize = 63;
+const HALLS: usize = 54;
+/// The maps behind the arenas are those of the Quest.
+pub const ROOMS: usize = 28;
 
 // Address and size of every table, in the order they are stored.
-const TABLES: [(usize, usize); 11] = [
+const TABLES: [(usize, usize); 12] = [
     (0x800c_c138, EFFECTS * 6),
     (0x800c_bfbc, EVENTS * 12),
     (0x800c_99d4, STRIKES * 4),
@@ -34,6 +37,7 @@ const TABLES: [(usize, usize); 11] = [
     (0x800d_fa68, SONGS * 16),
     (0x800d_f9f0, 3 * 40),
     (0x800d_3e74, FIGHTERS * 4),
+    (0x800c_b9e0, HALLS * 12),
 ];
 const fn start(table: usize) -> usize {
     let mut at = 0;
@@ -191,6 +195,11 @@ impl<'a> Tables<'a> {
             .unwrap_or(STEPS - 1);
         [8, 12].map(|k| self.int(4, 16 * row + k) as u16)
     }
+    /// How loud the echo is in a place, of 1: an arena by its place in [`ARENAS`], a map of the Quest from [`ROOMS`] on.
+    pub fn echo(&self, place: usize) -> f32 {
+        let hall = (0..HALLS).find(|i| self.half(11, 12 * i) as usize == place);
+        hall.map_or(0., |i| f32::from(self.half(11, 12 * i + 8)) / 127.)
+    }
     /// The song of an arena. The places of the quest have none of their own.
     pub fn arena_song(&self, arena: usize) -> Option<usize> {
         let place = ARENAS.iter().position(|&a| a == arena)?;
@@ -340,11 +349,42 @@ impl<'a> Bank<'a> {
         let id = word(tone, 22)?.checked_sub(1)?;
         Some((id, &self.body[self.samples.get(id)?.clone()]))
     }
-    /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo.
-    pub fn play(&self, program: u8, note: u8, rate: u32) -> Vec<f32> {
+    /// A note as the SPU plays it at full velocity with nobody letting go of the key: interleaved stereo. `echo` is
+    /// how loud that is, and makes the sound longer.
+    pub fn play(&self, program: u8, note: u8, rate: u32, echo: f32) -> Vec<f32> {
+        let mut out = self.mix(program, note, rate, false);
+        let mut wet = vec![];
+        if echo > 0. {
+            wet = self.mix(program, note, 44_100, true);
+        }
+        if !wet.is_empty() {
+            let mut hall = crate::echo::Echo::default();
+            // (after a second and a half nothing of it is left)
+            wet.resize(wet.len() + 2 * 66_150, 0.);
+            for v in wet.as_chunks_mut::<2>().0 {
+                *v = hall.step(*v);
+            }
+            let last = wet.iter().rposition(|v| v.abs() * echo > 1. / 16384.);
+            let last = last.unwrap_or(0) / 2;
+            let step = 44_100. / f64::from(rate);
+            let frames = (last as f64 / step) as usize;
+            out.resize(out.len().max(2 * frames), 0.);
+            for (i, v) in out.iter_mut().take(2 * frames).enumerate() {
+                let at = (i / 2) as f64 * step;
+                let (k, t) = (2 * at as usize + i % 2, at.fract() as f32);
+                *v += echo * (wet[k] * (1. - t) + wet[k + 2] * t);
+            }
+        }
+        for v in &mut out {
+            *v = v.clamp(-1., 1.);
+        }
+        out
+    }
+    /// The same, not yet cut to what can be heard: all of its tones, or those that have an echo.
+    fn mix(&self, program: u8, note: u8, rate: u32, echoes: bool) -> Vec<f32> {
         let mut out = vec![];
         for (attributes, tone) in self.tones(program) {
-            if !(tone[6]..=tone[7]).contains(&note) {
+            if !(tone[6]..=tone[7]).contains(&note) || echoes && tone[1] & 4 == 0 {
                 continue;
             }
             let Some((_, data)) = self.sample(tone) else {
@@ -388,9 +428,6 @@ impl<'a> Bank<'a> {
                 mix[0] += v * sides[0];
                 mix[1] += v * sides[1];
             }
-        }
-        for v in &mut out {
-            *v = v.clamp(-1., 1.);
         }
         out
     }
@@ -510,6 +547,14 @@ mod tests {
     }
 
     #[test]
+    fn a_hall_echoes_and_a_marked_tone_with_it() -> Result<()> {
+        let mut data = blank();
+        put(&mut data, 11, 12, &[7, 0, 0, 0, 1, 0, 0, 0, 127, 0, 127, 0]);
+        let tables = Tables::read(&data)?;
+        assert_eq!([7, 8, ROOMS].map(|p| tables.echo(p)), [1., 0., 0.]);
+        Ok(())
+    }
+    #[test]
     fn scripts_give_their_sounds_and_broken_ones_end() -> Result<()> {
         let mut data = blank();
         put(&mut data, 5, 4, &[2]);
@@ -597,13 +642,13 @@ mod tests {
         }
         body[33] = 1;
         let bank = Bank::read(&header, &body)?;
-        assert_eq!(bank.play(0, 60, 44100).len(), 2 * 84);
-        let up = bank.play(0, 72, 44100);
+        assert_eq!(bank.play(0, 60, 44100, 0.).len(), 2 * 84);
+        let up = bank.play(0, 72, 44100, 0.);
         assert_eq!(up.len(), 2 * 42);
         assert!((up[40] - 4096. / 32768.).abs() < 0.01 && up[40] == up[41]);
-        assert!(bank.play(0, 73, 44100).is_empty());
-        assert!(bank.play(1, 60, 44100).is_empty());
-        assert!(bank.play(200, 60, 44100).is_empty());
+        assert!(bank.play(0, 73, 44100, 0.).is_empty());
+        assert!(bank.play(1, 60, 44100, 0.).is_empty());
+        assert!(bank.play(200, 60, 44100, 0.).is_empty());
         Ok(())
     }
 
@@ -633,7 +678,7 @@ mod tests {
         for id in 0..EFFECTS as u16 {
             let Some(e) = tables.effect(id) else { continue };
             let (header, body) = &files[&e.source];
-            let pcm = Bank::read(header, body)?.play(e.program, e.note, 48_000);
+            let pcm = Bank::read(header, body)?.play(e.program, e.note, 48_000, 0.);
             let peak = pcm.iter().fold(0f32, |m, v| m.max(v.abs()));
             let clipped = pcm.iter().filter(|v| v.abs() >= 1.).count();
             println!(

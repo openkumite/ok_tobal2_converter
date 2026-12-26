@@ -2,6 +2,7 @@
 //! sound bank, next to the menu's own effects.
 use crate::{
     blocks::word,
+    echo::Echo,
     media,
     sound::{Bank, Envelope, weights},
 };
@@ -199,6 +200,7 @@ struct Tone {
     volume: f32,
     pans: [u8; 2],
     rates: [u16; 2],
+    echoes: bool,
 }
 struct Voice {
     channel: usize,
@@ -227,11 +229,13 @@ pub struct Player {
     voices: Vec<Voice>,
     weights: Vec<[f32; 4]>,
     next: usize,
+    echo: Option<(Echo, f32)>,
     /// Interleaved stereo at [`RATE`].
     pub pcm: Vec<i16>,
 }
 impl Player {
-    pub fn new(sequences: &[u8], piece: usize, bank: &Bank) -> Result<Self> {
+    /// `echo`: how loud that is.
+    pub fn new(sequences: &[u8], piece: usize, bank: &Bank, echo: f32) -> Result<Self> {
         let forever = matches!(piece, SELECT | TITLE);
         let mut samples = vec![];
         let mut known = std::collections::BTreeMap::new();
@@ -255,6 +259,7 @@ impl Player {
                     volume: volume.iter().fold(1., |v, &x| v * f32::from(x) / 127.),
                     pans: [tone[3], attributes[4]],
                     rates: [16, 18].map(|at| word(tone, at).unwrap_or(0) as u16),
+                    echoes: tone[1] & 4 != 0,
                 });
             }
         }
@@ -271,6 +276,7 @@ impl Player {
             voices: vec![],
             weights: (0..256).map(|i| weights(i as f32 / 256.)).collect(),
             next: 0,
+            echo: (echo > 0.).then(|| (Echo::default(), echo)),
             pcm: vec![],
         })
     }
@@ -345,6 +351,7 @@ impl Player {
     }
     fn mix(&mut self, samples: usize) {
         let mut out = vec![[0f32; 2]; samples];
+        let mut wet = vec![[0f32; 2]; samples];
         let Self {
             tones,
             samples,
@@ -363,7 +370,7 @@ impl Player {
             // (the SPU's own steps)
             let pitch = (pitch * 4096.).round().min(16383.) as usize;
             let end = (sample.pcm.len() - 5) << 12;
-            for mix in &mut out {
+            for (mix, wet) in out.iter_mut().zip(&mut wet) {
                 if v.at >= end + 4096 {
                     // (its first samples are there once more behind the end)
                     let Some(round) = sample.round else {
@@ -381,12 +388,24 @@ impl Player {
                 let by = &weights[(v.at & 4095) >> 4];
                 let s =
                     (near[0] * by[0] + near[1] * by[1] + near[2] * by[2] + near[3] * by[3]) * level;
-                mix[0] += s * v.sides[0];
-                mix[1] += s * v.sides[1];
+                let sides = v.sides.map(|v| s * v);
+                mix[0] += sides[0];
+                mix[1] += sides[1];
+                if tone.echoes {
+                    wet[0] += sides[0];
+                    wet[1] += sides[1];
+                }
                 v.at += pitch;
             }
             true
         });
+        if let Some((echo, loud)) = &mut self.echo {
+            for (mix, wet) in out.iter_mut().zip(wet) {
+                let back = echo.step(wet.map(|v| v / 32768.));
+                mix[0] += back[0] * *loud * 32768.;
+                mix[1] += back[1] * *loud * 32768.;
+            }
+        }
         let sides = out.iter().flatten();
         self.pcm
             .extend(sides.map(|v| v.round().clamp(-32768., 32767.) as i16));
@@ -430,7 +449,7 @@ mod tests {
     fn a_piece_is_played_and_repeated() -> Result<()> {
         let (header, body) = bank();
         let bank = Bank::read(&header, &body)?;
-        let mut p = Player::new(&file(), 1, &bank)?;
+        let mut p = Player::new(&file(), 1, &bank, 0.)?;
         while !p.play(1000) {}
         let half = RATE as usize / 2;
         assert_eq!(p.pcm.len(), 2 * (half + TAIL));
@@ -441,10 +460,10 @@ mod tests {
         // It is played again at the end, and then only fades.
         assert!(p.pcm[2 * (half + 500)] > 3900);
         assert!(p.pcm[p.pcm.len() - 1] < 50);
-        assert!(Player::new(&file(), 2, &bank).is_err() && check(&file()).is_err());
+        assert!(Player::new(&file(), 2, &bank, 0.).is_err() && check(&file()).is_err());
         let data = file();
         for n in 0..data.len() {
-            let _ = Player::new(&data[..n], 1, &bank);
+            let _ = Player::new(&data[..n], 1, &bank, 0.);
         }
         Ok(())
     }
@@ -460,7 +479,7 @@ mod tests {
         let bank = Bank::read(&header, &body)?;
         let mut long = vec![];
         for piece in 0..PIECES {
-            let mut p = Player::new(&data, piece, &bank)?;
+            let mut p = Player::new(&data, piece, &bank, 0.)?;
             let begin = std::time::Instant::now();
             while !p.play(22_050) {}
             let took = begin.elapsed().as_secs_f32();
