@@ -83,6 +83,62 @@ fn dimensions(b: &[u8]) -> Option<Dimensions> {
     }
     Some(offsets)
 }
+/// A part of a body that changes its shape: a hand that opens, or a paw.
+pub struct Shape {
+    /// The left and the right hand, then the left and the right paw.
+    pub part: usize,
+    /// Its first vertex in the mesh.
+    pub first: usize,
+    /// Where its vertices are in each shape, from the closed hand on.
+    pub keys: Vec<Vec<[i32; 3]>>,
+}
+/// The most a part can be changed.
+pub const OPEN: u8 = 31;
+impl Shape {
+    /// Where its vertices are, from the first shape (0) to the last ([`OPEN`]) (0x800726a0).
+    pub fn blend(&self, weight: u8) -> impl Iterator<Item = [f32; 3]> + '_ {
+        let way = usize::from(weight.min(OPEN)) * 128 * (self.keys.len() - 1);
+        let (from, part) = (way >> 12, (way & 4095) as f32 / 4096.);
+        self.keys[from]
+            .iter()
+            .zip(&self.keys[from + 1])
+            .map(move |(a, b)| std::array::from_fn(|i| a[i] as f32 + (b[i] - a[i]) as f32 * part))
+    }
+}
+/// The parts of a fighter model that change their shape. Faces that talk are not among them.
+pub fn shapes(b: &[u8]) -> Vec<Shape> {
+    let Some((b, rows)) = dword(b, 4)
+        .and_then(|at| b.get(at..))
+        .and_then(|b| Some((b, record(b, 7)?)))
+    else {
+        return Vec::new();
+    };
+    let read = |part: usize, row: usize| {
+        let row = rows.get(8 + row * 44..)?;
+        let (keys, bytes, first) = (dword(row, 0)?, dword(row, 4)?, dword(row, 8)?);
+        let (v, stop) = (dword(b, 4)?, dword(b, 8)?);
+        if !(2..=8).contains(&keys) || first % 8 != 0 {
+            return None;
+        }
+        let points = b.get(v..stop)?;
+        let key = |i: usize| {
+            let at = dword(row, 12 + i * 4)?;
+            let key = points.get(at..at.checked_add(bytes)?)?;
+            (0..bytes / 8).map(|i| triple(key, i * 8)).collect()
+        };
+        let keys = (0..keys).map(key).collect::<Option<_>>()?;
+        Some(Shape {
+            part,
+            first: first / 8,
+            keys,
+        })
+    };
+    [0, 1, 3, 4]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(part, row)| read(part, row))
+        .collect()
+}
 /// How high the body of a fighter model stands, in the units of its stats.
 pub fn height(b: &[u8]) -> Option<usize> {
     dword(record(b.get(dword(b, 4)?..)?, 2)?, 0)
@@ -468,6 +524,57 @@ mod tests {
         assert_eq!(arena.vertices.len(), 3);
         assert_eq!(arena.vertices[0].bone, 11);
         assert_eq!(arena.faces[0].indices(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_shape_goes_through_its_keys() {
+        let keys = [[0, 0, 0], [100, 0, 0], [100, 200, 0]]
+            .map(|p| vec![p])
+            .into();
+        let s = Shape {
+            part: 0,
+            first: 0,
+            keys,
+        };
+        let at = |w| s.blend(w).next().unwrap();
+        assert_eq!(at(0), [0.; 3]);
+        assert_eq!(at(8), [50., 0., 0.]);
+        assert_eq!(at(16), [100., 0., 0.]);
+        assert_eq!(at(24), [100., 100., 0.]);
+        assert_eq!(at(OPEN), [100., 187.5, 0.]);
+        assert_eq!(at(255), at(OPEN));
+        assert!(shapes(&[0; 8]).is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires OK_TOBAL2_EXPORT"]
+    fn everybody_opens_the_hands() {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").unwrap());
+        let mut hands = 0;
+        for id in 0..600 {
+            let Ok(b) = std::fs::read(root.join(format!("parts/{id:04}_000.bin"))) else {
+                continue;
+            };
+            let Some((_, mesh)) = Geometry::fighter(&b) else {
+                continue;
+            };
+            for s in shapes(&b) {
+                let part = &mesh.vertices[s.first..s.first + s.keys[0].len()];
+                let bone = [38, 44, 0, 0][s.part];
+                assert!(s.part > 1 || part.iter().all(|v| v.bone == bone), "{id}");
+                // (the mesh has the closed hand)
+                assert!(
+                    part.iter().zip(&s.keys[0]).all(|(v, k)| v.position == *k),
+                    "{id}"
+                );
+                hands += usize::from(s.part < 2);
+            }
+        }
+        for s in crate::roster::STARTERS.iter().flat_map(|s| s.models) {
+            let b = std::fs::read(root.join(format!("parts/{s:04}_000.bin"))).unwrap();
+            assert!(shapes(&b).len() >= 2, "{s}");
+        }
+        assert_eq!(hands, 331);
     }
 
     #[test]
