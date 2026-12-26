@@ -1,5 +1,5 @@
-//! Pictures of their own: what a new Quest begins with, and who made the game, after a tournament (0x8001b978 and
-//! 0x8007cba8 of SLPM-86033).
+//! Pictures of their own: what a new Quest begins with, and what comes after a tournament, who made the game and the
+//! best times (0x8001b978, 0x8007cba8 and 0x8007b934 of SLPM-86033).
 use crate::{
     blocks::{dword, word},
     texture::Texture,
@@ -64,16 +64,73 @@ impl Letters {
     fn letter(&self, font: usize, c: u8) -> Option<Piece> {
         let i = usize::from(c.checked_sub(FIRST)?);
         let at = (font * COUNT + i) * SIZE;
-        let half = |k| word(&self.0, at + k);
-        let [uv, clut, w, h] = [half(4)?, half(6)?, half(8)?, half(10)?];
-        (i < COUNT && w > 0).then_some(Piece {
-            page: half(0)? as u16,
-            clut: clut as u16,
-            uv: (uv as u16).to_le_bytes(),
-            at: [0; 2],
-            size: [w as i32, h as i32],
+        piece(&self.0, at).filter(|p| i < COUNT && p.size[0] > 0)
+    }
+}
+/// The big letters of the best times: the record with them, and which one each character is and how far it moves the
+/// next one.
+pub const TIMES: usize = 1361;
+pub const TIMES_FILE: &str = "parts/times.bin";
+const STEPS: usize = 2 * 65;
+const PICTURES: usize = 40;
+
+pub fn extract_times(exe: &[u8]) -> Result<Vec<u8>> {
+    let base = dword(exe, 0x18)
+        .and_then(|n| n.checked_sub(2048))
+        .context("bad EXE load address")?;
+    let at = 0x800c_abf4_usize
+        .checked_sub(base)
+        .context("bad letter base")?;
+    let steps = exe.get(at..at + STEPS).context("short letters")?;
+    ensure!(
+        steps[66..68] == [0, 19] && steps[..2] == [255, 16],
+        "unrecognized big letters"
+    );
+    Ok(steps.to_vec())
+}
+pub struct Big {
+    steps: Vec<u8>,
+    pieces: Vec<Piece>,
+    pub mem: Vram,
+}
+impl Big {
+    pub fn read(steps: &[u8], record: &[u8]) -> Result<Self> {
+        ensure!(steps.len() == STEPS, "bad big letters");
+        let end = 16 + 12 * PICTURES;
+        ensure!(dword(record, 8) == Some(end), "unrecognized big letters");
+        let mut mem = Vram::default();
+        mem.upload(&record[end..])?;
+        let pieces = (0..PICTURES)
+            .map(|i| piece(record, 16 + 12 * i).context("short big letters"))
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            steps: steps.to_vec(),
+            pieces,
+            mem,
         })
     }
+    /// Its picture, if it has one, and its step. Small letters look like big ones.
+    pub fn letter(&self, c: u8) -> (Option<Piece>, i32) {
+        let i = usize::from(c.to_ascii_uppercase().saturating_sub(b' '));
+        let Some(&[picture, step]) = self
+            .steps
+            .get(2 * i..2 * i + 2)
+            .and_then(|s| s.first_chunk())
+        else {
+            return (None, 0);
+        };
+        (self.pieces.get(usize::from(picture)).copied(), step.into())
+    }
+}
+fn piece(b: &[u8], at: usize) -> Option<Piece> {
+    let half = |k| word(b, at + k);
+    Some(Piece {
+        page: half(0)? as u16,
+        clut: half(6)? as u16,
+        uv: (half(4)? as u16).to_le_bytes(),
+        at: [0; 2],
+        size: [half(8)? as i32, half(10)? as i32],
+    })
 }
 /// The letters of the record [`LETTERS`].
 pub fn letters(record: &[u8]) -> Result<Vram> {
@@ -237,6 +294,17 @@ mod tests {
                 assert!(letter.is_none_or(|l| seen(&mem, &l)), "{}", char::from(c));
             }
         }
+        let big = Big::read(&std::fs::read(root.join(TIMES_FILE))?, &raw(TIMES)?)?;
+        for c in (b'A'..=b'Z').chain(b'0'..=b'9').chain(*b"'\".") {
+            let (letter, step) = big.letter(c);
+            assert!(
+                step > 0 && letter.is_some_and(|l| seen(&big.mem, &l)),
+                "{}",
+                char::from(c)
+            );
+        }
+        assert!(big.letter(b' ') == (None, 16) && big.letter(b'a') == big.letter(b'A'));
+        assert_eq!(big.letter(200), (None, 0));
         let (parts, mem) = prologue(&raw(PROLOGUE)?)?;
         assert!(
             parts
