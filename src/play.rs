@@ -257,6 +257,24 @@ pub fn extract(
             }
         }
     }
+    let mut faces = std::collections::BTreeMap::new();
+    for id in crate::face::records() {
+        let row = &rows[id * 8..][..8];
+        let size = (dword(row, 4).unwrap() >> 8) as u32;
+        ensure!(
+            (1..=2 * 1024 * 1024).contains(&size),
+            "unexpected face {id}"
+        );
+        let packed = crate::face::pack(&fetch(dword(row, 0).unwrap() as u32, size)?)
+            .with_context(|| format!("face {id}"))?;
+        // (that of the second costume is often the same, and then not kept)
+        if id % 8 < 4 {
+            write(&crate::face::file(id), &packed)?;
+            faces.insert(id, packed);
+        } else if faces.get(&(id - 4)) != Some(&packed) {
+            write(&crate::face::file(id), &packed)?;
+        }
+    }
     write(
         "manifest.json",
         br#"{"format":1,"pack":"tobal2","disc":"SLPM-86033"}"#,
@@ -317,6 +335,8 @@ mod tests {
                     );
                 } else if key == crate::quest::INTRO {
                     assert_eq!(std::str::from_utf8(data)?.lines().count(), 23);
+                } else if key.starts_with("faces/") {
+                    assert!(!crate::face::Film::read(data)?.is_empty(), "{key}");
                 } else if ![
                     "manifest.json",
                     crate::sound::FILE,
@@ -365,7 +385,7 @@ mod tests {
                 Ok(())
             },
         )?;
-        assert_eq!(reads, 593 + 90 + 24 + 48 + 13 + 1);
+        assert_eq!(reads, 593 + 90 + 24 + 48 + 13 + 1 + 80);
         assert_eq!(
             files.len(),
             1216 + 94
@@ -375,6 +395,8 @@ mod tests {
                 + 48
                 + 13 * 2
                 + usize::from(crate::quest::prologue(&exe).is_some())
+                // (seven of the second costume differ)
+                + 40 + 7
         );
         assert_eq!(demo_arenas.len(), 15);
         for id in crate::replay::ARENAS {
