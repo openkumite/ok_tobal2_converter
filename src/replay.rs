@@ -125,6 +125,48 @@ impl Demo<'_> {
         );
         Ok(input)
     }
+    /// The heading of the camera in every tick, of 4096 (0x8006da10). The original reads the
+    /// ways of the pads by it, so a recording brings its own. Each page has the ticks at which
+    /// the pace changes, or at which the heading is another one at once.
+    pub fn headings(&self) -> Result<Vec<u16>> {
+        let mut channel = self
+            .data
+            .get(word(self.data, 26)?..)
+            .context("missing replay camera")?;
+        let (mut heading, mut pace) = (0u16, 0i8);
+        let mut all = Vec::with_capacity(self.frames);
+        while all.len() < self.frames {
+            let size = usize::from(*channel.first().context("missing camera page")?);
+            let page = channel.get(..size.max(1)).context("short camera page")?;
+            let mut at = 1;
+            for tick in 0..(self.frames - all.len()).min(256) {
+                let next = page.get(at).is_some_and(|&t| usize::from(t) == tick);
+                match page.get(at + 1).filter(|_| next) {
+                    Some(&128) => (heading, at) = (0, at + 2),
+                    Some(&127) => {
+                        // (the word is at an even place of the channel)
+                        let from = at + 2 + (at + 2 + self.offset(page)) % 2;
+                        heading = word(page, from)? as u16;
+                        at = from + 2;
+                    }
+                    Some(&new) => {
+                        pace = new as i8;
+                        at += 2;
+                        heading = heading.wrapping_add_signed(pace.into());
+                    }
+                    None => heading = heading.wrapping_add_signed(pace.into()),
+                }
+                all.push(heading & 4095);
+            }
+            channel = &channel[page.len()..];
+        }
+        Ok(all)
+    }
+    /// Where a part of the camera's channel is in it.
+    fn offset(&self, part: &[u8]) -> usize {
+        let start = word(self.data, 26).unwrap_or_default();
+        part.as_ptr() as usize - self.data.as_ptr() as usize - start
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -198,6 +240,54 @@ mod tests {
             [
                 38, 46, 159, 242, 104, 105, 72, 104, 107, 178, 70, 178, 160, 220, 98, 85, 164, 48,
                 91, 233, 26, 246, 76, 136, 27, 156, 130, 186, 149, 254, 82, 185
+            ]
+        );
+        Ok(())
+    }
+    #[test]
+    fn the_camera_turns_by_its_pace() -> Result<()> {
+        let mut data = vec![0u8; 28];
+        data[26] = 28;
+        // (from tick 1 on by 3, at once to 0x123 in tick 3, then back by 1)
+        data.extend([9, 1, 3, 3, 127, 0, 0x23, 0x01, 4, 255]);
+        let size = data.len() - 28;
+        data[28] = size as u8;
+        let demo = Demo {
+            slots: [0, 1],
+            alternate: [false; 2],
+            arena: 632,
+            frames: 6,
+            data: &data,
+        };
+        assert_eq!(demo.headings()?, [0, 3, 6, 0x123, 0x122, 0x121]);
+        assert!(
+            Demo {
+                data: &data[..30],
+                ..demo
+            }
+            .headings()
+            .is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn match_original_camera() -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let root =
+            std::path::PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").context("export")?);
+        let mut hash = Sha256::new();
+        for demo in read(&std::fs::read(root.join(FILE))?)? {
+            for heading in demo.headings()? {
+                hash.update(heading.to_le_bytes());
+            }
+        }
+        // The same as SLPM-86033 has at 0x800f9428 while it plays these recordings.
+        assert_eq!(
+            hash.finalize()[..],
+            [
+                173, 208, 73, 202, 51, 19, 157, 15, 246, 141, 244, 111, 116, 167, 85, 60, 2, 86,
+                223, 199, 1, 1, 248, 35, 84, 36, 190, 151, 144, 235, 124, 23
             ]
         );
         Ok(())

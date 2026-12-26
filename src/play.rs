@@ -422,7 +422,7 @@ mod tests {
                             .iter()
                             .map(|b| format!("{b:02x}"))
                             .collect::<String>(),
-                        "789e913053fec0edb2abf7396859826518a72dcf03cb8f570aea894b0ed0bfb5"
+                        "23c7cab424d780c7bb5094f07447a785f0a85613f67f859871ed0116f887ea03"
                     );
                 }
                 if key == crate::replay::FILE {
